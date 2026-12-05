@@ -39,7 +39,7 @@ On a touch screen, whatever its size:
 - Hold a finger on a bot to pin it above the list or unpin it, as a right-click does with a mouse.
 - While the on-screen keyboard is up, Return starts a new line in the message box and the arrow button sends. With a hardware keyboard, as on an iPad with a keyboard attached, Enter sends as on a computer.
 - The bar over selected text sits under the selection, clear of the phone's own Copy menu.
-- In the expanded screen with control, taps and drags reach the Space. The keyboard button beside I'm done brings the phone's keyboard up and puts it away. A touch screen can't right-click or scroll the Space's screen.
+- In the expanded screen with control, taps and drags reach the Space. The keyboard button beside I'm done brings the phone's keyboard up and puts it away. A hardware keyboard, such as an iPad's Bluetooth keyboard, types into the Space without it; tap the button only for accented letters typed with dead keys, or for an input method. A touch screen can't right-click or scroll the Space's screen.
 
 In the phone layout, Turn on notifications is the bell at the top of the bot list. It goes away once notifications are on.
 

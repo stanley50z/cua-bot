@@ -2546,20 +2546,39 @@ $("screen-view").addEventListener("close", () => {
 });
 
 const keys = $("view-keys");
-keys.addEventListener("keydown", (event) => {
+// Sends a keydown as a key event, or returns false when it is text for the keys box's beforeinput to commit.
+function keyDown(event) {
   const mapped = view.owner ? keyInput(event, "down") : null;
-  if (!mapped) return;
+  if (!mapped) return false;
   event.preventDefault();
   view.held.set(event.code || mapped.key, mapped);
   sendInput(mapped);
-});
+  return true;
+}
 // Releases exactly what went down for this physical key, even if the modifiers changed in between.
-keys.addEventListener("keyup", (event) => {
+function keyUp(event) {
   const held = view.held.get(event.code || event.key);
   if (!held) return;
   event.preventDefault();
   view.held.delete(event.code || event.key);
   sendInput({ ...held, state: "up", repeat: false });
+}
+keys.addEventListener("keydown", keyDown);
+keys.addEventListener("keyup", keyUp);
+// A hardware keyboard on a touch screen, such as an iPad's Bluetooth keyboard, types while the keys box has no focus:
+// there it takes focus only from the keyboard button, and the view's own buttons hold it instead. Those keys reach the
+// Space from here, a printable one as its text since no textarea commits it, and never press the focused button.
+// Dead keys and IMEs still need the keys box.
+const typingElsewhere = (event) => controlling() && event.target !== keys && !event.target.closest?.("input, textarea, [contenteditable]");
+document.addEventListener("keydown", (event) => {
+  if (!typingElsewhere(event) || keyDown(event)) return;
+  event.preventDefault();
+  if (!event.isComposing && [...event.key].length === 1) sendInput({ kind: "text_commit", text: event.key });
+});
+document.addEventListener("keyup", (event) => {
+  if (!typingElsewhere(event)) return;
+  event.preventDefault();
+  keyUp(event);
 });
 keys.addEventListener("beforeinput", (event) => {
   if (event.isComposing || event.inputType === "insertCompositionText") return;
