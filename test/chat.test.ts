@@ -1,5 +1,5 @@
 // The web chat API: POST /api/chat (with pasted images, served back by /api/chat/image), the /api/chat/events stream, GET /api/chat history paging,
-// emoji reactions, stop, and /shots/ file serving. Exercised over real HTTP against createBotServer with a faux model.
+// emoji reactions, stop, /shots/ file serving, and the images bots send with send_message (served from /sent/). Exercised over real HTTP against createBotServer with a faux model.
 // A reply shows only what the bot sent with send_message; its own text stays private.
 // Run from the repo root:  node --test test/chat.test.ts
 import assert from "node:assert/strict";
@@ -16,7 +16,7 @@ import { configure, createRegistry, defineExtension, defineTool, type Extension,
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { botLookup, createBots, createBotsExtension } from "../src/bots.ts";
-import { BOT_MESSAGE, type ChatEvent, type ChatItem, REACTION, reactionText, SEND_MESSAGE, toChatItem, toChatLive } from "../src/chat.ts";
+import { BOT_MESSAGE, type ChatEvent, type ChatItem, REACTION, reactionText, SEND_MESSAGE, SENT_MESSAGE, sentImageName, toChatItem, toChatLive } from "../src/chat.ts";
 import { runComputerTask, stoppedReport } from "../src/computer.ts";
 import { createMemory } from "../src/memory.ts";
 import { createPcExtensions } from "../src/pc.ts";
@@ -56,12 +56,12 @@ async function open(responses = SCRIPT, images?: ImageProcessor, memoryNote: Mem
 	registry.install(defineExtension({ name: "test", tools: [lookTool] }));
 	for (const extension of options.extensions ?? []) registry.install(extension);
 	const turns = createTurns(memoryNote);
-	registry.install(createBotsExtension({ agent: () => ({ model: MODEL }), turns, dir: join(dir, "bots") }));
+	registry.install(createBotsExtension({ agent: () => ({ model: MODEL }), turns, dir: join(dir, "bots"), sentDir: join(dir, "sent") }));
 	const harness = await Harness.open(new MemoryStorage(), { models, registry }, context);
 	const root = await harness.root(context, { agent: { model: MODEL } });
 	harness.resume();
 	const bots = await createBots({ harness, lookup: botLookup(harness, root, join(dir, "bots")), context, agent: () => ({ model: MODEL }), memory: createMemory({ dir: join(dir, "memory") }), onError: (error) => assert.fail(String(error)), turns, sent: (_bot, text) => options.sent?.(text) });
-	const server = createBotServer({ say: async (text) => text, bots, context, shotsDir: dir, ...(images === undefined ? {} : { images }), ...(options.control === undefined ? {} : { control: options.control }), ...(options.thisComputer === undefined ? {} : { thisComputer: options.thisComputer }) });
+	const server = createBotServer({ say: async (text) => text, bots, context, shotsDir: dir, sentDir: join(dir, "sent"), ...(images === undefined ? {} : { images }), ...(options.control === undefined ? {} : { control: options.control }), ...(options.thisComputer === undefined ? {} : { thisComputer: options.thisComputer }) });
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const address = server.address();
 	assert.ok(address !== null && typeof address === "object");
@@ -157,9 +157,12 @@ test("the event stream knows this computer by an address it got after the server
 	}
 });
 
-test("send_message called from a codemode script shows in the chat once, notifies the owner, and takes reactions", { timeout: 60_000 }, async () => {
+test("send_message called from a codemode script shows in the chat once with its images, notifies the owner, and takes reactions", { timeout: 60_000 }, async () => {
 	const pushed: string[] = [];
-	const code = `try { await tools.send_message({ text: "   " }); } catch {} await tools.send_message({ text: "From a script." });`;
+	const source = await mkdtemp(join(tmpdir(), "cua-bot-sent-"));
+	const picture = join(source, "chart.png");
+	await writeFile(picture, Buffer.from(PIXEL, "base64"));
+	const code = `try { await tools.send_message({ text: "   " }); } catch {} await tools.send_message({ text: "From a script.", images: [${JSON.stringify(picture)}] });`;
 	const bot = await open([fauxAssistantMessage([fauxToolCall("codemode", { code }, { id: "c1" })], { stopReason: "toolUse" }), end, end], undefined, undefined, {
 		extensions: createPcExtensions(),
 		sent: (text) => pushed.push(text),
@@ -175,11 +178,15 @@ test("send_message called from a codemode script shows in the chat once, notifie
 		const chat = await history();
 		const sent = chat.filter((item) => item.kind === "assistant" && item.text !== "");
 		assert.deepEqual(sent.map((item) => item.kind === "assistant" && item.text), ["From a script."]);
+		const images = sent[0]?.kind === "assistant" ? (sent[0].images ?? []) : [];
+		assert.equal(images.length, 1);
+		assert.deepEqual(Buffer.from(await (await fetch(`${bot.base}/sent/${images[0]}`)).arrayBuffer()), Buffer.from(PIXEL, "base64"));
 		assert.ok(chat.some((item) => item.kind === "tool" && item.name === "codemode"), "the script still shows as a tool");
 		assert.deepEqual(pushed, ["From a script."]);
 		assert.equal((await post(bot.base, "/api/chat/react", { entryId: sent[0]?.id, emoji: "👍", on: true })).status, 202);
 	} finally {
 		await bot.close();
+		await rm(source, { recursive: true, force: true });
 	}
 });
 
@@ -872,6 +879,59 @@ test("a pasted image reaches the bot after the text, shows as a count, and is se
 	} finally {
 		await bot.close();
 	}
+});
+
+test("a bot's send_message images show under its text once copied, are served from /sent/, and bad paths come back to the bot", async () => {
+	const source = await mkdtemp(join(tmpdir(), "cua-bot-sent-"));
+	const picture = join(source, "chart.png");
+	await writeFile(picture, Buffer.from(PIXEL, "base64"));
+	const missing = join(source, "gone.png");
+	let result: unknown;
+	const bot = await open([
+		fauxAssistantMessage([fauxToolCall(SEND_MESSAGE, { text: "Here's the chart.", images: [picture, missing, join(source, "notes.txt")] }, { id: "s1" })], { stopReason: "toolUse" }),
+		(context) => {
+			result = context.messages.at(-1);
+			return end;
+		},
+	]);
+	try {
+		const events = await collect(bot.base, settled(["user", "assistant", "sent-images"]), async () => {
+			await post(bot.base, "/api/chat", { text: "show me the chart" });
+		});
+		const [, reply, sent] = items(events);
+		assert.ok(reply?.kind === "assistant" && sent?.kind === "sent-images");
+		assert.equal(reply.text, "Here's the chart.");
+		assert.equal(reply.images, undefined, "the call's own images wait for its result");
+		assert.deepEqual(sent.images, [`${bot.root.id}-s1-0.png`]);
+
+		const served = await fetch(`${bot.base}/sent/${sent.images[0]}`);
+		assert.equal(served.status, 200);
+		assert.equal(served.headers.get("content-type"), "image/png");
+		assert.deepEqual(Buffer.from(await served.arrayBuffer()), Buffer.from(PIXEL, "base64"));
+		assert.equal((await fetch(`${bot.base}/sent/${bot.root.id}-s1-1.png`)).status, 404, "the missing file was never copied");
+		assert.equal((await fetch(`${bot.base}/sent/..%2Fbots%2Fx.png`)).status, 404);
+
+		// The bot learns which images the owner can't see, so it can fix them.
+		const told = result as { isError: boolean; content: { text: string }[] };
+		assert.equal(told.isError, true);
+		assert.match(told.content[0]!.text, /with 1 of the images/);
+		assert.match(told.content[0]!.text, /gone\.png: /);
+		assert.match(told.content[0]!.text, /notes\.txt: not a PNG, JPEG, GIF, or WebP file/);
+
+		// History pages carry the images too.
+		const history = (await (await fetch(`${bot.base}/api/chat`)).json()) as { items: ChatItem[] };
+		assert.deepEqual(history.items.find((item) => item.kind === "sent-images"), sent);
+	} finally {
+		await bot.close();
+		await rm(source, { recursive: true, force: true });
+	}
+});
+
+test("a send_message from inside another tool keeps its images on its own entry", () => {
+	const item = toChatItem({ conversationId: 0 as never, id: 4 as never, kind: SENT_MESSAGE, data: { text: "Done.", at: 9, images: ["0-x_1-0.png"] } });
+	assert.deepEqual(item, { id: 4, kind: "assistant", text: "Done.", at: 9, tools: [], aborted: false, images: ["0-x_1-0.png"] });
+	assert.equal(sentImageName(3, "call|a/b", 2, "C:\\shots\\Shot.PNG"), "3-call_a_b-2.png");
+	assert.equal(sentImageName(3, "c", 0, "/tmp/notes.txt"), undefined);
 });
 
 test("bad image input is rejected without reaching the bot", async () => {

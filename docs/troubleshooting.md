@@ -23,6 +23,7 @@ Start with `node --env-file-if-exists=.env src/preflight.ts` while the bot is st
 | `data/memory-backups/` | One dated folder per `change_memory` call, each a full copy of `data/memory/` from just before the main bot changed facts. To restore, stop the bot and copy a folder's contents back over `data/memory/`. Nothing prunes them; delete old ones when you like. |
 | `data/memory-backup-pre-tags/` | A copy of the shared memory and each bot's `memory/` from before tags, made once by the move at startup. Safe to delete once you're happy with the result. |
 | `data/shots/` | Screenshots taken during computer use. |
+| `data/sent/` | Copies of the images bots sent you with `send_message`, named `<conversation>-<call id>-<index>.<ext>`. Deleting one leaves a broken image in the chat. |
 | `data/approvals.json` | Waiting approval cards, plus the last 200 decided with Executor's answer. |
 | `data/push.json` | The Web Push VAPID key pair and each subscribed browser. Delete it to make new keys; open browsers re-subscribe on their next page load. |
 | `data/cua-bot.pid.json` | The running service's pid, written by `start.py` and removed by `stop.py`. |

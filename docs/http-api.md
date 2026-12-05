@@ -75,6 +75,7 @@ Each answers with `{topic}`. A listed topic carries its `id`, `bot`, `name`, `by
 | Route | Does |
 | --- | --- |
 | `GET /shots/<name>.png` | Serves a computer-use screenshot. |
+| `GET /sent/<name>` | Serves an image a bot sent with `send_message`, from `data/sent/`. Chat items of kind `sent-images` name them. |
 | `GET /api/computer/live` | Streams the Space's screen as H.264 ([src/live-screen.ts](../src/live-screen.ts)). |
 | `POST /api/computer/control` | `{"owner": true}` gives the owner control of the Space's screen; `{"owner": false}` hands it back ([src/screen-control.ts](../src/screen-control.ts)). |
 | `GET /api/computer/spaces` | `{"spaces": [{"id", "name"?}], "shown"}`: every Cua Space and the id of the one on the live screen. |

@@ -12,7 +12,7 @@
 // list the portal shows, the owner's topic changes, and each bot's computer pane across its chat and topics.
 import { existsSync, watch as watchFiles } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
@@ -33,8 +33,10 @@ import {
 	section,
 	type Tx,
 } from "@earendil-works/pi-durable";
-import { type Chat, type ChatItem, createChat, SEND_MESSAGE, SENT_MESSAGE, type SentMessage, toChatItem, TOPIC_CLOSE } from "./chat.ts";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { type Chat, type ChatItem, createChat, SEND_MESSAGE, SENT_MESSAGE, type SentMessage, sentImageName, toChatItem, TOPIC_CLOSE } from "./chat.ts";
 import type { ComputerSnapshot, ComputerView } from "./computer-view.ts";
+import { DATA_DIR } from "./log.ts";
 import type { Memory } from "./memory.ts";
 import { parseModelRef, parseThinkingLevel } from "./models.ts";
 import { removeBotRoutines, syncRoutines } from "./routines.ts";
@@ -58,6 +60,8 @@ import type { Turns } from "./turns.ts";
 export const MAIN_NAME = "cua-bot";
 /** One folder per bot, in the project root. */
 export const DEFAULT_BOTS_DIR = join(import.meta.dirname, "..", "bots");
+/** Copies of the images bots send the owner (send_message), which web.ts serves at /sent/. */
+export const DEFAULT_SENT_DIR = join(DATA_DIR, "sent");
 const AGENT_FILE = "agent.md";
 const ROUTINES_FILE = "routines.json";
 const NAME_MAX = 40;
@@ -339,12 +343,31 @@ export function botSection(bots: Bot[], self: number): string | undefined {
 
 const reply = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError: true as const } : {}) });
 
+// send_message's copy of an image file into data/sent/. `path` resolves like Pi's read tool does: through the call's
+// environment, or from cua-bot's working directory without one. Returns why the copy failed, or undefined.
+async function copyImage(path: string, to: string, env: ExecutionEnv | undefined, context: Context): Promise<string | undefined> {
+	let bytes: Uint8Array;
+	if (env === undefined) {
+		const read = await readFile(resolve(path)).catch((error: unknown) => String(error));
+		if (typeof read === "string") return read;
+		bytes = read;
+	} else {
+		const read = await env.readBinaryFile(path, context);
+		if (!read.ok) return read.error.message;
+		bytes = read.value;
+	}
+	await mkdir(dirname(to), { recursive: true });
+	await writeFile(to, bytes);
+	return undefined;
+}
+
 /**
  * The bots' tools and prompt section. `agent` is the model settings each new bot starts with; message_bot delivers
- * through `turns`; `dir` holds the bot folders.
+ * through `turns`; `dir` holds the bot folders, and `sentDir` the images send_message shows the owner (data/sent/).
  */
-export function createBotsExtension(options: { agent: () => AgentChange; turns: Turns; dir?: string }): Extension {
+export function createBotsExtension(options: { agent: () => AgentChange; turns: Turns; dir?: string; sentDir?: string }): Extension {
 	const dir = options.dir ?? DEFAULT_BOTS_DIR;
+	const sentDir = options.sentDir ?? DEFAULT_SENT_DIR;
 	const sent = new Map<number, number[]>();
 
 	const messageBot = defineTool({
@@ -379,20 +402,39 @@ export function createBotsExtension(options: { agent: () => AgentChange; turns: 
 
 	// The chat shows the text (src/chat.ts) and main.ts pushes it, both from the transcript. A call the model makes is already
 	// there; one made inside another tool, such as a codemode script, isn't (its ID is <parent>/<key>), so it writes an entry.
+	// Images are copied into sentDir, which web.ts serves at /sent/. The result's details (or that entry) name the copies,
+	// so the chat shows an image only once its copy exists.
 	const sendMessage = defineTool({
 		name: SEND_MESSAGE,
 		description:
 			"Send the owner a message. It appears in your chat and pops up in their browser as a notification. This is the only way the owner sees anything you write: your own text is private notes. When nothing needs the owner, send nothing.",
 		parameters: Type.Object({
 			text: Type.String({ description: "The message, in Markdown, complete on its own" }),
+			images: Type.Optional(
+				Type.Array(Type.String(), {
+					description:
+						"Images shown under the text: PNG, JPEG, GIF, or WebP files on the computer cua-bot runs on, such as a screenshot under data/shots. Copy a file from a Space or another machine here first.",
+				}),
+			),
 		}),
-		execute: async ({ text }, api, context) => {
+		execute: async ({ text, images = [] }, api, context) => {
 			if (text.trim() === "") return reply("The message is empty.", true);
+			const saved: string[] = [];
+			const failed: string[] = [];
+			for (const [index, path] of images.entries()) {
+				const name = sentImageName(Number(api.conversationId), api.callId, index, path);
+				const problem = name === undefined ? "not a PNG, JPEG, GIF, or WebP file" : await copyImage(path, join(sentDir, name), api.env, context);
+				if (name === undefined || problem !== undefined) failed.push(`${path}: ${problem}`);
+				else saved.push(name);
+			}
 			if (api.callId.includes("/")) {
-				const data: SentMessage = { text, at: api.now() };
+				const data: SentMessage = { text, at: api.now(), ...(saved.length === 0 ? {} : { images: saved }) };
 				await api.commit((tx) => tx.appendEntry(api.conversationId, { kind: SENT_MESSAGE, data }), context);
 			}
-			return reply("Sent.");
+			const details = { images: saved };
+			if (failed.length === 0) return { ...reply("Sent."), details };
+			const alongside = saved.length === 0 ? "" : ` with ${saved.length} of the images`;
+			return { ...reply(`Sent the text${alongside}, but the owner can't see these images:\n${failed.join("\n")}`, true), details };
 		},
 	});
 

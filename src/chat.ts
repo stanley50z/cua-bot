@@ -5,6 +5,7 @@
 // for live updates: the streaming partial reply, running tool calls, every new transcript entry, and
 // computer pane snapshots while computer_use runs. Entries are normalized to ChatItem so the browser
 // never sees provider message shapes.
+import { extname } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 import {
@@ -50,7 +51,32 @@ function sentText(content: readonly { type: string; name?: string; arguments?: R
 
 /** Entry kind of a send_message called from inside another tool, such as a codemode script, which leaves no call of its own in the transcript. Its data is a SentMessage. */
 export const SENT_MESSAGE = "cua-bot.sent-message";
-export type SentMessage = { text: string; at: number };
+/** `images` names the files send_message saved under data/sent/ (see sentImageName), which web.ts serves at /sent/<name>. */
+export type SentMessage = { text: string; at: number; images?: string[] };
+
+/** The image files send_message shows the owner, by extension, and the type web.ts serves each as. */
+export const SENT_IMAGE_TYPES = new Map([
+	[".png", "image/png"],
+	[".jpg", "image/jpeg"],
+	[".jpeg", "image/jpeg"],
+	[".gif", "image/gif"],
+	[".webp", "image/webp"],
+]);
+
+/**
+ * The file name under data/sent/ of image `index` of a send_message call: one name per call and index, so a rerun of the
+ * call after a restart overwrites its own copy. Undefined when `path` is not one of SENT_IMAGE_TYPES.
+ */
+export function sentImageName(conversation: number, callId: string, index: number, path: string): string | undefined {
+	const ext = extname(path).toLowerCase();
+	return SENT_IMAGE_TYPES.has(ext) ? `${conversation}-${callId.replace(/[^\w-]/g, "_")}-${index}${ext}` : undefined;
+}
+
+/** The names a send_message result or SENT_MESSAGE entry lists under `images`; empty when it has none. */
+function sentImages(data: unknown): string[] {
+	const images = (data as { images?: unknown } | null | undefined)?.images;
+	return Array.isArray(images) ? images.filter((name): name is string => typeof name === "string") : [];
+}
 
 /** Entry kind of a message from another bot (message_bot in src/bots.ts, delivered by src/turns.ts); its data is a BotMessage. */
 export const BOT_MESSAGE = "cua-bot.bot-message";
@@ -103,8 +129,14 @@ export type ChatItem =
 	| { id: number; kind: "bot"; from: number; name: string; text: string; at: number }
 	/** The owner's reaction to the reply `target`. The app folds these onto their reply instead of showing them. */
 	| { id: number; kind: "reaction"; target: number; emoji: string; on: boolean; at: number }
-	| { id: number; kind: "assistant"; text: string; at: number; tools: ChatTool[]; error?: string; aborted: boolean }
-	| { id: number; kind: "tool"; callId: string; name: string; text: string; isError: boolean; shots: string[]; images: number }
+	/** `images` are the names of the images a send_message from inside another tool sent with its text, served at /sent/<name>. */
+	| { id: number; kind: "assistant"; text: string; at: number; tools: ChatTool[]; error?: string; aborted: boolean; images?: string[] }
+	/**
+	 * The images a send_message call sent, from its result: the call's text is in the reply just before. They come from the
+	 * result rather than the call so the chat shows them only once their files under data/sent/ exist.
+	 */
+	| { id: number; kind: "sent-images"; images: string[]; at: number }
+	| { id: number; kind: "tool";callId: string; name: string; text: string; isError: boolean; shots: string[]; images: number }
 	| { id: number; kind: "marker"; text: string }
 	/** A topic's outcome line in the main chat, posted when the topic closed. */
 	| ({ id: number; kind: "topic-closed"; at: number } & TopicClosed)
@@ -141,7 +173,8 @@ export function toChatItem(entry: EntryRecord): ChatItem | undefined {
 	const message = entry.model?.[0];
 	if (entry.kind === SENT_MESSAGE) {
 		const data = entry.data as SentMessage;
-		return { id, kind: "assistant", text: data.text, at: data.at, tools: [], aborted: false };
+		const images = sentImages(data);
+		return { id, kind: "assistant", text: data.text, at: data.at, tools: [], aborted: false, ...(images.length === 0 ? {} : { images }) };
 	}
 	if (entry.kind === BOT_MESSAGE && message?.role === "user") {
 		const data = (entry.data ?? {}) as Partial<BotMessage>;
@@ -199,7 +232,10 @@ export function toChatItem(entry: EntryRecord): ChatItem | undefined {
 	}
 	if (ToolResultEntry.is(entry) && message?.role === "toolResult") {
 		const result = message as ToolResultMessage;
-		if (result.toolName === SEND_MESSAGE) return undefined;
+		if (result.toolName === SEND_MESSAGE) {
+			const images = sentImages(result.details);
+			return images.length === 0 ? undefined : { id, kind: "sent-images", images, at: result.timestamp };
+		}
 		const full = textOf(result.content);
 		return {
 			id,

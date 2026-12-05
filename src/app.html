@@ -10,7 +10,7 @@
  inline CSS and JS, no dependencies, works offline. Talks to /api/bots (the bot list and its edits),
  /api/chat?bot=<id> (one bot's history, send, react, stop; ?topic=<id> for one of its topics), /api/topics (open, rename, fill, close, reopen),
  /api/chat/events (server-sent live state), /api/chat/computer, /api/computer/control, /api/push, /api/routines, /api/connections, /api/autostart, /api/model,
- and /shots/. Registers /sw.js for Web Push once the owner turns notifications on. Links /manifest.webmanifest,
+ /shots/, and /sent/ (images bots send). Registers /sw.js for Web Push once the owner turns notifications on. Links /manifest.webmanifest,
  without which an iPhone or iPad Home Screen icon gets no Web Push.
  Every server string is rendered with textContent or built DOM nodes, never parsed as HTML.
 -->
@@ -121,9 +121,12 @@ dialog .row .btn.danger { margin-right: auto; }
 .m.me .quote { border-left: 3px solid #9FB2C8; padding-left: 9px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .m.me .part + .part { margin-top: 6px; }
 .m.me.queued { opacity: .65; }
-.m.me .pics { display: flex; flex-wrap: wrap; gap: 6px; }
-.m.me .pics img { display: block; max-height: 220px; max-width: 100%; border-radius: 8px; }
-.m.me .pics a { display: block; }
+.m .pics { display: flex; flex-wrap: wrap; gap: 6px; }
+.m .pics img { display: block; max-height: 220px; max-width: 100%; border-radius: 8px; }
+.m .pics a { display: block; }
+/* images a bot sent under its text (sentPics) */
+.m.bot .pics { margin-top: 6px; }
+.m.bot .pics img { border: 1px solid var(--line); }
 .m.me .note { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
 .m.bot { overflow-wrap: anywhere; }
 .m.bot .text > :first-child { margin-top: 0; } .m.bot .text > :last-child { margin-bottom: 0; }
@@ -1406,6 +1409,20 @@ $("image-view").addEventListener("click", (event) => { if (event.target !== $("i
 // Dropping the image keeps it from flashing up when the next one opens.
 $("image-view").addEventListener("close", () => $("image-shown").removeAttribute("src"));
 
+// The images a bot sent with a message (send_message's `images`, served at /sent/<name>), as a row that opens each in
+// the image viewer. renderReply puts it under the text bubble; a "sent-images" item adds it to the reply just above.
+function sentPics(names) {
+  const row = el("div", "pics");
+  for (const name of names) {
+    const img = el("img");
+    img.src = "/sent/" + encodeURIComponent(name);
+    img.alt = "Image from " + currentBot().name;
+    img.loading = "lazy";
+    row.append(viewable(img));
+  }
+  return row;
+}
+
 // The owner's bubble: its images (`pics` as URLs), then each quote as a grey block, with their text in between.
 // Queued messages use it too.
 function ownMessage(text, className, pics = []) {
@@ -1862,6 +1879,16 @@ function renderChat() {
       line.title = item.text;
       wearTopic(line, item);
       box.append(line);
+    } else if (item.kind === "sent-images") {
+      // The images go under the text their send_message call sent, the newest bubble of the reply just above.
+      const last = box.lastElementChild;
+      const text = last && last.matches(".m.bot") ? [...last.children].filter((child) => child.matches(".bubble")).at(-1) : undefined;
+      if (text) text.after(sentPics(item.images));
+      else {
+        const node = el("div", "m bot");
+        node.append(sentPics(item.images));
+        box.append(node);
+      }
     } else if (item.kind === "marker") box.append(el("div", "marker", item.text));
     else if (item.kind === "assistant") {
       const into = open && box.lastElementChild === open.node ? open : null;
@@ -2227,6 +2254,7 @@ function renderReply(item, results, running, mine, into) {
   }
   if (item.text) {
     node.append(bubble(item.id, item.text, item, mine));
+    if (item.images) node.append(sentPics(item.images));
     const pills = reactionPills(item, mine);
     if (pills) node.append(pills);
   }

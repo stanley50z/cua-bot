@@ -73,6 +73,7 @@ The pencil next to the chat title opens the bot's settings: its agent file (with
 A bot talks to you only through its `send_message` tool ([src/bots.ts](../src/bots.ts)), whether it calls the tool directly or from a `codemode` script. Its text between tool calls is private working notes and never shows. Replies from before 2026-11-03 04:05 UTC, when that tool arrived, still show their text.
 
 - Messages stream in as the bot writes them, in a grey bubble.
+- A message can carry images: `send_message` takes `images`, paths of PNG, JPEG, GIF or WebP files on the computer cua-bot runs on, such as a screenshot under `data/shots/`. The tool copies each one to `data/sent/` and the images appear under the text once copied. Click one to open it in the image viewer. A path that can't be read comes back to the bot as an error naming it. The push notification carries only the text.
 - Each message shows its time under it. Hover for the full date.
 - While a reply runs, the chat title says Working or Using the computer.
 - Enter sends, Shift+Enter adds a line, the stop button ends the current reply. Ctrl+Enter (Cmd+Enter on a Mac) sends the other way from Settings > Chat's choice for a busy bot, so by default it waits for the turn to end. Settings > Chat can make Ctrl+Enter the send key instead; Enter then adds a line and Ctrl+Shift+Enter sends the other way. A touch keyboard [differs](#on-a-phone).

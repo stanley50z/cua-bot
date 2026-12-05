@@ -1,18 +1,18 @@
 // The bot's HTTP surface on 127.0.0.1: the web portal at GET / with its service worker at /sw.js and web app manifest at /manifest.webmanifest, its JSON
 // API under /api/ (the bot list and its edits, routines CRUD, each bot's chat history/send/react/stop and the owner's pasted images, the same for
-// each topic split out of a bot's chat and the owner's changes to topics, a server-sent event stream of one bot's or topic's live chat state, Web Push subscriptions, the Connections tab's check, start at sign-in, versions and their updates, the bots' model and reasoning effort, and the live screen of the Space the bots last drove, with the owner's control of it), screenshots under /shots/, and the original POST /say. Listens on loopback only, no auth; an HTTPS proxy such as Tailscale Serve can
+// each topic split out of a bot's chat and the owner's changes to topics, a server-sent event stream of one bot's or topic's live chat state, Web Push subscriptions, the Connections tab's check, start at sign-in, versions and their updates, the bots' model and reasoning effort, and the live screen of the Space the bots last drove, with the owner's control of it), screenshots under /shots/, images bots sent with send_message under /sent/, and the original POST /say. Listens on loopback only, no auth; an HTTPS proxy such as Tailscale Serve can
 // reach it under a name in allowedHosts. isOwnRequest refuses requests other sites make through the owner's browser.
 // Mutations go through the routines manager and the chat module, so every surface agrees.
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { basename, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import type { Cursor } from "@earendil-works/pi-durable";
 import { DEFAULT_IMAGE_LIMITS, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { ApprovalError, type Approvals, type EmailEdit } from "./approvals.ts";
 import type { Autostart } from "./autostart.ts";
-import { BotError, type BotInput, type Bots } from "./bots.ts";
-import type { Chat, ChatImage, WhenBusy } from "./chat.ts";
+import { BotError, type BotInput, type Bots, DEFAULT_SENT_DIR } from "./bots.ts";
+import { type Chat, type ChatImage, SENT_IMAGE_TYPES, type WhenBusy } from "./chat.ts";
 import type { Connections } from "./connections.ts";
 import { type Memory, MemoryError, type TagView } from "./memory.ts";
 import { DATA_DIR } from "./log.ts";
@@ -126,6 +126,8 @@ export type BotServerDeps = {
 	/** Fits pasted chat images to the model's limits, converting formats it does not take. Without it, images pass as they are. */
 	images?: ImageProcessor;
 	shotsDir?: string;
+	/** Where send_message copies the images bots send the owner, served at /sent/<name>. Defaults to data/sent/. */
+	sentDir?: string;
 	/** Enables GET /api/computer/live: the shown Space's screen as a stream of H.264 access units. */
 	live?: LiveScreen;
 	/** With `live`, enables POST /api/computer/control and /api/computer/input: the owner driving the shown Space. */
@@ -155,6 +157,7 @@ export type BotServerDeps = {
 };
 
 const SHOT_NAME = /^[\w.-]+\.png$/;
+const SENT_NAME = /^[\w-]+\.\w+$/;
 // A pane whose socket holds this much unsent video skips to the next keyframe.
 const LIVE_BACKLOG_BYTES = 1024 * 1024;
 const HISTORY_LIMIT = 50;
@@ -548,6 +551,16 @@ async function route(req: IncomingMessage, res: ServerResponse, deps: BotServerD
 		const file = await readFile(join(deps.shotsDir ?? join(DATA_DIR, "shots"), name)).catch(() => undefined);
 		if (file === undefined) throw new HttpError(404, "not found");
 		res.writeHead(200, { "content-type": "image/png", "cache-control": "max-age=31536000, immutable" }).end(file);
+		return;
+	}
+	// An image a bot sent with send_message. A rerun of the call rewrites the same bytes, so it caches for good too.
+	if (method === "GET" && url.pathname.startsWith("/sent/")) {
+		const name = decodeURIComponent(url.pathname.slice("/sent/".length));
+		const type = SENT_IMAGE_TYPES.get(extname(name).toLowerCase());
+		if (!SENT_NAME.test(name) || type === undefined) throw new HttpError(404, "not found");
+		const file = await readFile(join(deps.sentDir ?? DEFAULT_SENT_DIR, name)).catch(() => undefined);
+		if (file === undefined) throw new HttpError(404, "not found");
+		res.writeHead(200, { "content-type": type, "cache-control": "max-age=31536000, immutable" }).end(file);
 		return;
 	}
 	if (method === "GET" && url.pathname === "/api/computer/live") {
