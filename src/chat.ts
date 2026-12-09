@@ -82,6 +82,9 @@ function sentImages(data: unknown): string[] {
 export const BOT_MESSAGE = "cua-bot.bot-message";
 export type BotMessage = { from: number; name: string; text: string };
 
+/** Entry kind of a Grok Bot message passed to the bot (src/grok.ts, delivered by src/turns.ts). The bot reads it and decides whether to tell the owner; the chat doesn't show it. */
+export const GROK_MESSAGE = "cua-bot.grok-message";
+
 /**
  * Entry kind of the owner's emoji reaction to a reply; its data is a Reaction. Taking one back is another entry with
  * `on: false`, so the newest entry for a reply and emoji wins. Each carries a user message telling the bot and starts a turn with it.
@@ -90,7 +93,7 @@ export const REACTION = "cua-bot.reaction";
 export type Reaction = { target: number; emoji: string; on: boolean };
 const QUOTE_MAX = 80;
 
-/** Entry kind of what a memory search found for a message from the owner or another bot (src/memory.ts). src/turns.ts submits it just ahead of that message and says where it lands; the bot reads it, the chat doesn't show it. */
+/** Entry kind of what a memory search found for a message from the owner, another bot or Grok Bot (src/memory.ts). src/turns.ts submits it just ahead of that message and says where it lands; the bot reads it, the chat doesn't show it. */
 export const MEMORY_NOTE = "cua-bot.memory-note";
 
 /** Entry kind of a routine firing (src/routines.ts, delivered by src/turns.ts). Its model message is the `[routine]` text. */

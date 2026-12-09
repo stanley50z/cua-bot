@@ -26,6 +26,7 @@ Start with `node --env-file-if-exists=.env src/preflight.ts` while the bot is st
 | `data/sent/` | Copies of the images bots sent you with `send_message`, named `<conversation>-<call id>-<index>.<ext>`. Deleting one leaves a broken image in the chat. |
 | `data/approvals.json` | Waiting approval cards, plus the last 200 decided with Executor's answer. |
 | `data/push.json` | The Web Push VAPID key pair and each subscribed browser. Delete it to make new keys; open browsers re-subscribe on their next page load. |
+| `data/grok.json` | When Grok Bot forwarding was first turned on, and the last message forwarded from each Grok chat. |
 | `data/cua-bot.pid.json` | The running service's pid, written by `start.py` and removed by `stop.py`. |
 
 ## Common problems

@@ -193,6 +193,33 @@ test("while the bot is busy, only an owner message sent with steer joins the tur
 	}
 });
 
+test("a Grok Bot message searches memory, waits for the bot's turn to end, lands once, and isn't shown", { timeout: 20_000 }, async () => {
+	const hold = holdExtension();
+	const searched: string[] = [];
+	const bot = await open({
+		hold,
+		memoryNote: async (_bot, message) => void searched.push(message),
+		answer: (messages) => (lastUser(messages) === "wait" ? fauxAssistantMessage([fauxToolCall("hold", {})], { stopReason: "toolUse" }) : quiet),
+	});
+	try {
+		const { turns, root, harness, storage } = bot;
+		const deliver = (turn: Parameters<typeof turns.deliver>[1]) => turns.deliver(root, turn, harness, context);
+		await deliver({ kind: "owner", content: "wait" });
+		await hold.started;
+		const turn = { kind: "grok", from: "Dev", text: "CI failed.", at: 1000, id: "g1:7" } as const;
+		const message = await deliver(turn);
+		assert.deepEqual(searched, ["wait", "CI failed."]);
+		assert.deepEqual((await harness.snapshot(InboxDoc, root.id, context))?.items.map((item) => item.mode), ["followUp"]);
+		assert.equal((await storage.submissionByRequest(root.id, "grok:g1:7", context))?.id, message.id);
+		assert.equal((await deliver(turn)).id, message.id);
+		hold.release();
+		await message.wait(context);
+		assert.deepEqual(shown(await entries(root)).flatMap((item) => (item.kind === "user" ? [item.text] : [])), ["wait"]);
+	} finally {
+		await bot.close();
+	}
+});
+
 test("/say returns what the bot sent the owner, and (unanswered: …) when the turn does not finish", { timeout: 20_000 }, async () => {
 	const hold = holdExtension();
 	const bot = await open({

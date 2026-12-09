@@ -1,6 +1,6 @@
 // Jev, TypeSafe AI's decision model, as the judge of which saved facts and work-log records an incoming message
 // brings up: the `relevance` that createMemory takes. main.ts makes one when TYPESAFE_API_KEY is set. From then on
-// every message from the owner or another bot goes to api.typesafe.ai together with the log facts the receiving
+// every message from the owner, another bot or Grok Bot goes to api.typesafe.ai together with the log facts the receiving
 // bot's memory section doesn't show and the records of that bot's work log, and Jev answers with the probability
 // that each bears on the message. It generates no text. The key, base URL and model come from TYPESAFE_API_KEY,
 // TYPESAFE_BASE_URL and TYPESAFE_DEFAULT_MODEL; the client's own defaults apply to the rest: 10 seconds per attempt

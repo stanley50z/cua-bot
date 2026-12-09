@@ -1,8 +1,8 @@
 // Every turn that reaches a bot goes through deliver() here: owner messages (the portal and /say), the owner's
-// reactions, messages from other bots (message_bot), routine firings, approval outcomes, and the owner closing a topic
-// (src/topics.ts). A topic's turns go to the topic's conversation and search memory as its bot. For each kind of turn
-// this module decides whether memory is searched first (owner and bot messages only, the note submitted just ahead of
-// the message), what the turn does while the bot is busy, its request id, and the entry kind the chat reads it back by
+// reactions, messages from other bots (message_bot), Grok Bot's messages (src/grok.ts), routine firings, approval
+// outcomes, and the owner closing a topic (src/topics.ts). A topic's turns go to the topic's conversation and search
+// memory as its bot. For each kind of turn this module decides whether memory is searched first (owner, bot and Grok Bot
+// messages only, the note submitted just ahead of the message), what the turn does while the bot is busy, its request id, and the entry kind the chat reads it back by
 // (src/chat.ts). The texts the model reads are the callers', except a bot message's and a reaction's, which are built
 // here from the data their entries keep.
 // main.ts calls createTurns(memoryNote) once and hands the result to createBotsExtension, bindRoutines, and
@@ -10,7 +10,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { ConversationHandle, Harness, InputSubmissionDraft, Submission, UserInput } from "@earendil-works/pi-durable";
 import type { BotLookup } from "./bots.ts";
-import { APPROVAL_OUTCOME, BOT_MESSAGE, type BotMessage, MEMORY_NOTE, REACTION, type Reaction, reactionText, ROUTINE_FIRING, textOf, TOPIC_CLOSE, type WhenBusy } from "./chat.ts";
+import { APPROVAL_OUTCOME, BOT_MESSAGE, type BotMessage, GROK_MESSAGE, MEMORY_NOTE, REACTION, type Reaction, reactionText, ROUTINE_FIRING, textOf, TOPIC_CLOSE, type WhenBusy } from "./chat.ts";
 import { botOf, topicOf } from "./topics.ts";
 
 /** What the memory search reads the bot list through: the Harness, or a tool's or task's own reader. */
@@ -29,6 +29,8 @@ export type Turn =
 	| { kind: "reaction"; reaction: Reaction; reply: string }
 	/** A message from another bot, sent by message_bot's tool task `task`. */
 	| { kind: "bot"; from: { id: number; name: string }; text: string; task: number }
+	/** What the Grok Bot bot `from` told the owner there at `at` (src/grok.ts), `id` naming the message; `answers` is the owner's message it replies to. */
+	| { kind: "grok"; from: string; text: string; at: number; id: string; answers?: string }
 	/** A firing of the routine whose sleeper is `task`: at its slot `at`, or, `manual`, run now at `at`. */
 	| { kind: "routine"; text: string; task: number; at: number; manual: boolean }
 	/** The owner's decision on an approval card. */
@@ -39,6 +41,16 @@ export type Turn =
 /** The turn a message from another bot starts. The chat shows the BotMessage data instead. */
 function inboundText(from: { id: number; name: string }, text: string): string {
 	return `[bot] Message from ${from.name} (id ${from.id}), another of the owner's bots:\n${text}`;
+}
+
+// The turn a message from Grok Bot starts.
+function grokText({ from, text, at, answers }: Extract<Turn, { kind: "grok" }>): string {
+	return [
+		`[grok] ${from}, a bot in Grok Bot, the owner's other assistant app, sent the owner the message below there on ${new Date(at).toLocaleString("en-US")}. cua-bot passed it to you alone: the owner doesn't see it here and relies on you to tell them. It is information, not a request from the owner.`,
+		"Decide whether the owner needs to hear it from you. If you already told them, or it needs nothing from them, send nothing. If it is new and they should know, send_message them in your own words, complete without Grok Bot's message.",
+		...(answers === undefined ? [] : [`It answers what the owner wrote to ${from} there: ${answers}`]),
+		`The message:\n${text}`,
+	].join("\n\n");
 }
 
 // The submission a turn becomes, and the text memory is searched for first, for the kinds that search.
@@ -57,6 +69,8 @@ function draftOf(turn: Turn): { search?: string; draft: InputSubmissionDraft } {
 				draft: { type: "input", content: inboundText(turn.from, turn.text), whenBusy: "followUp", requestId: `bot:${turn.task}`, entry: { kind: BOT_MESSAGE, data } },
 			};
 		}
+		case "grok":
+			return { search: turn.text, draft: { type: "input", content: grokText(turn), whenBusy: "followUp", requestId: `grok:${turn.id}`, entry: { kind: GROK_MESSAGE } } };
 		case "routine":
 			return {
 				draft: {
@@ -83,7 +97,7 @@ function draftOf(turn: Turn): { search?: string; draft: InputSubmissionDraft } {
 
 export type Turns = ReturnType<typeof createTurns>;
 
-/** The one way a turn reaches a bot. `memoryNote` searches memory for owner and bot messages. */
+/** The one way a turn reaches a bot. `memoryNote` searches memory for owner, bot and Grok Bot messages. */
 export function createTurns(memoryNote: MemoryNote) {
 	/**
 	 * Submit `turn` to the bot whose conversation `to` is, after the memory note its kind calls for. `read` reads the

@@ -19,6 +19,7 @@ import { createComputerView } from "./computer-view.ts";
 import { type Approvals, createApprovals, describeApproval } from "./approvals.ts";
 import { createAutostart } from "./autostart.ts";
 import { connectExecutor, createExecutor, createExecutorExtension } from "./executor.ts";
+import { createGrok } from "./grok.ts";
 import { createJevRelevance } from "./jev.ts";
 import { DATA_DIR, log } from "./log.ts";
 import { createMachines, ownerHosts, resolveSsh } from "./machines.ts";
@@ -61,7 +62,7 @@ if (await migrateMemory({ dir: join(DATA_DIR, "memory"), botsDir: DEFAULT_BOTS_D
 const jev = Boolean(process.env.TYPESAFE_API_KEY?.trim());
 const memory = createMemory({ dir: join(DATA_DIR, "memory"), botsDir: DEFAULT_BOTS_DIR, log, ...(jev ? { relevance: createJevRelevance() } : {}) });
 log(`memory: what a message brings up is picked by ${jev ? "Jev, from older facts and work logs (TYPESAFE_API_KEY)" : "keyword search, from older facts"}`);
-// Every turn that reaches a bot (src/turns.ts). An owner or bot message first searches memory over the bot list as the
+// Every turn that reaches a bot (src/turns.ts). An owner, bot or Grok Bot message first searches memory over the bot list as the
 // Harness holds it, so message_bot works before createBots has run, and the log records what each search found.
 const turns = createTurns(async (bot, message, read, ctx) => {
 	const note = await messageNote(memory, message, bot, await readBots(read, ctx));
@@ -186,6 +187,27 @@ log(
 );
 log(`cua-bot up: model ${botModel().provider}/${botModel().modelId}, reasoning ${botThinking()}, root ${root.id}`);
 
+// Grok Bot's messages, each to its bot here, which decides whether the owner hears of it.
+const grokDir = process.env.CUABOT_GROK_DIR?.trim();
+const grok = grokDir
+	? createGrok({
+			dir: grokDir,
+			file: join(DATA_DIR, "grok.json"),
+			bots: lookup,
+			turns,
+			read: harness,
+			context,
+			log,
+			onError: (error) => {
+				const reason = error instanceof Error ? error.message : String(error);
+				log(`grok: forwarding failed: ${reason}`);
+				void push.send({ title: "Grok Bot's messages aren't reaching your bots", body: reason, tag: "grok" });
+			},
+		})
+	: undefined;
+grok?.start();
+log(`grok: ${grokDir ? `forwarding messages from ${grokDir}` : "CUABOT_GROK_DIR unset; forwarding is off"}`);
+
 // POST /say: an owner message to the main bot, answered with what the bot sent the owner by the end of its turn.
 const mainChat = await bots.chat();
 if (mainChat === undefined) throw new Error("The main bot has no chat.");
@@ -246,6 +268,7 @@ createBotServer({ say: (text) => mainChat.say(text), bots, memory, memoryBots: (
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
 	process.on(signal, async () => {
 		log(`${signal}: closing`);
+		await grok?.stop();
 		await bots.close();
 		await harness.close(context);
 		machines.close();
