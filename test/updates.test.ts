@@ -10,17 +10,20 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Space } from "../src/connections.ts";
-import { createUpdates, isNewer, launchCommand, readLog, statusCommand, UNIX_SCRIPT, type UpdatesDeps } from "../src/updates.ts";
+import { createUpdates, isNewer, launchCommand, readLog, statusCommand, UNIX_SCRIPT, type UpdatesDeps, versionCommand } from "../src/updates.ts";
 import { createBotServer } from "../src/web.ts";
 
-const PC: Space = { id: "relay:pc", name: "Windows PC", os: "Windows 11 Pro", version: "0.10.1" };
+// Their spacesd versions are a different number from cua's, so the rows must not show them.
+const PC: Space = { id: "relay:pc", name: "Windows PC", os: "Windows 11 Pro", version: "0.19.0" };
 const MAC: Space = { id: "direct:100.1.2.3:43141", name: "Mac mini", os: "macOS 26.7.2", version: "0.7.0" };
 const SANDBOX: Space = { id: "local:linux-1", name: "sandbox", os: "Ubuntu", version: "0.5.0" };
 
-// Deps for a computer cua-bot runs on (PC) with a Mac and a local sandbox. `logs` is each place's update log.
+// Deps for a computer cua-bot runs on (PC) with a Mac and a local sandbox. `logs` is each place's update log and
+// `cua` each place's `cua --version` output.
 function fakeDeps(overrides: Partial<UpdatesDeps> = {}) {
 	const ran: { where: string; command: string }[] = [];
 	const logs = new Map<string, string>();
+	const cua = new Map([["here", "cua 0.10.1"], [MAC.id, "cua 0.27.0"]]);
 	const updated: string[][] = [];
 	const deps: UpdatesDeps = {
 		hereName: "pc-host",
@@ -30,10 +33,14 @@ function fakeDeps(overrides: Partial<UpdatesDeps> = {}) {
 		latestCua: async () => "0.28.1",
 		spaces: async () => [PC, MAC, SANDBOX],
 		isHere: async (id) => id === PC.id,
-		localCua: async () => "0.10.1",
 		run: async (where, command) => {
 			const place = where === "here" ? "here" : where.id;
 			ran.push({ where: place, command });
+			if (command === versionCommand(true) || command === versionCommand(false)) {
+				const version = cua.get(place);
+				if (version === undefined) throw new Error("cua: command not found");
+				return version;
+			}
 			return command === statusCommand(true) || command === statusCommand(false) ? (logs.get(place) ?? "") : "started";
 		},
 		dependencies: () => ["@earendil-works/pi-ai", "@earendil-works/pi-durable", "@trycua/cua", "croner"],
@@ -41,7 +48,7 @@ function fakeDeps(overrides: Partial<UpdatesDeps> = {}) {
 		now: () => 1000,
 		...overrides,
 	};
-	return { deps, ran, logs, updated };
+	return { deps, ran, logs, cua, updated };
 }
 
 test("isNewer compares major.minor.patch and ignores prerelease tags", () => {
@@ -62,16 +69,26 @@ test("a check lists cua-bot's packages and cua on each computer with a Space, bu
 			["pi", "Windows PC", true, "Pi", "1.5.2", "1.5.2", false],
 			["cua-sdk", "Windows PC", true, "cua SDK", "0.9.0", "0.28.1", true],
 			["cua:here", "Windows PC", true, "cua", "0.10.1", "0.28.1", true],
-			[`cua:${MAC.id}`, "Mac mini", false, "cua", "0.7.0", "0.28.1", true],
+			[`cua:${MAC.id}`, "Mac mini", false, "cua", "0.27.0", "0.28.1", true],
 		],
 	);
 });
 
-test("without a Space of its own, this computer's cua is the one on its PATH, and an unreachable release is reported", async () => {
-	const { deps } = fakeDeps({ spaces: async () => [MAC], isHere: async () => false, localCua: async () => "0.27.0", latestCua: async () => { throw new Error("offline"); } });
+test("without a Space of its own, this computer's cua is still read, and an unreachable release is reported", async () => {
+	const { deps, cua } = fakeDeps({ spaces: async () => [MAC], isHere: async () => false, latestCua: async () => { throw new Error("offline"); } });
+	cua.set("here", "cua 0.27.0");
 	const { rows, errors } = await createUpdates(deps).check();
 	assert.deepEqual(rows.find((row) => row.target === "cua:here"), { target: "cua:here", machine: "pc-host", here: true, what: "cua", installed: "0.27.0", outdated: false });
 	assert.deepEqual(errors, ["Could not read the newest cua release: offline"]);
+});
+
+test("a computer whose cua can't be read is reported, and this computer without cua isn't", async () => {
+	const { deps, cua } = fakeDeps();
+	cua.clear();
+	const { rows, errors } = await createUpdates(deps).check();
+	assert.equal(rows.find((row) => row.target === "cua:here")?.installed, undefined);
+	assert.equal(rows.find((row) => row.target === `cua:${MAC.id}`)?.outdated, false);
+	assert.deepEqual(errors, ["Could not read cua's version on Mac mini: cua: command not found"]);
 });
 
 test("a cua update starts the script on that computer and finishes when its log says so", async () => {
@@ -99,8 +116,8 @@ test("a cua update starts the script on that computer and finishes when its log 
 test("cua-bot's own packages update together, after the cua updates, and a failure is reported", async () => {
 	const order: string[] = [];
 	const { deps, updated } = fakeDeps({
-		run: async (where) => {
-			order.push(`run ${where === "here" ? "here" : where.id}`);
+		run: async (where, command) => {
+			if (command === launchCommand(false) || command === launchCommand(true)) order.push(`run ${where === "here" ? "here" : where.id}`);
 			return "started";
 		},
 		updatePackages: async (packages) => {
@@ -154,6 +171,20 @@ test("the Unix update script keeps a direct host's runner, name and address", { 
 		execFileSync("sh", [script], { env: { ...process.env, HOME: home, PATH: path } });
 		assert.deepEqual(readFileSync(join(home, "args"), "utf8").trim().split("\n"), ["host", "setup", "--runner", "launchd", "--name", "Mac mini (Tailscale)", "--direct", "100.1.2.3:43141"]);
 		assert.deepEqual(readLog(readFileSync(join(home, ".cua", "cua-bot-update.log"), "utf8")), { state: "done", message: "cua 0.28.1" });
+	} finally {
+		await rm(home, { recursive: true, force: true });
+	}
+});
+
+// The Unix version command reads the CLI the script installs, ahead of another cua on PATH.
+test("the Unix version command prefers ~/.local/bin/cua", { skip: !hasSh() && "no sh on PATH" }, async () => {
+	const home = await mkdtemp(join(tmpdir(), "cua-bot-version-"));
+	try {
+		mkdirSync(join(home, ".local", "bin"), { recursive: true });
+		const cua = join(home, ".local", "bin", "cua");
+		writeFileSync(cua, "#!/bin/sh\necho 'cua 0.31.21'\n");
+		chmodSync(cua, 0o755);
+		assert.equal(execFileSync("sh", ["-c", versionCommand(false)], { env: { ...process.env, HOME: home }, encoding: "utf8" }).trim(), "cua 0.31.21");
 	} finally {
 		await rm(home, { recursive: true, force: true });
 	}

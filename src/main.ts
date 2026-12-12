@@ -32,7 +32,7 @@ import { today } from "./today.ts";
 import { botOf, createTopicsExtension, readTopics } from "./topics.ts";
 import { traceExtension } from "./trace.ts";
 import { createTurns } from "./turns.ts";
-import { createUpdates, dependencies, installedPackage, latestCua, latestPackage, localCua, runHere, updatePackages } from "./updates.ts";
+import { createUpdates, dependencies, installedPackage, latestCua, latestPackage, runHere, updatePackages } from "./updates.ts";
 import { createBotServer } from "./web.ts";
 import { createModelSettings } from "./model-settings.ts";
 import { botAgent, botModel, botThinking, createBotModels } from "./models.ts";
@@ -254,7 +254,6 @@ const updates = createUpdates({
 	latestCua,
 	spaces: () => listCuaSpaces(cua),
 	isHere: isThisComputer,
-	localCua,
 	run: (where, command) => (where === "here" ? runHere(command) : spaceShell(where.id, command)),
 	dependencies,
 	updatePackages,

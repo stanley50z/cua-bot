@@ -796,7 +796,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18
     <div class="settings">
      <label class="setting"><span><b>Start when I sign in</b><small id="autostart-hint">Runs start.py each time you sign in to this computer, so a restart doesn't leave the bots off until someone starts them.</small></span><input type="checkbox" id="set-autostart" disabled></label>
      <div class="versions-head"><h2>Versions</h2><button type="button" class="btn primary" id="versions-all" hidden></button></div>
-     <p class="versions-note">Pi and the cua SDK are cua-bot's packages on this computer; updating them checks the build, then restarts cua-bot. cua updates on every computer with a Cua Space, through that Space, and restarts its Cua host service. Each computer logs its cua update to ~/.cua/cua-bot-update.log.</p>
+     <p class="versions-note">Pi and the cua SDK are cua-bot's packages on this computer; updating them checks the build, then restarts cua-bot. cua updates on every computer with a Cua Space, through that Space, and restarts its Cua host service (a Mac whose service runs in the Cua Spaces app gets that from the app's own updates). Each computer logs its cua update to ~/.cua/cua-bot-update.log.</p>
      <table class="versions"><thead><tr><th>Computer</th><th>What</th><th>Installed</th><th>Latest</th><th></th></tr></thead><tbody id="versions-rows"></tbody></table>
     </div>
    </div>

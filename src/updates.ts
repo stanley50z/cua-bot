@@ -4,9 +4,11 @@
 //   `pnpm check`. A failed check puts package.json and pnpm-lock.yaml back and reinstalls; a passing one restarts
 //   cua-bot through restart.py.
 // - cua on a computer runs the official installer (CLI only), then `cua host setup` again with the host's own runner,
-//   name and direct address from ~/.cua/host/config.json, which installs the matching cua-spacesd and restarts it. The
-//   script runs outside cua-spacesd's process tree (systemd-run, setsid or perl's setsid on macOS and Linux, a
-//   WMI-created process on Windows), so that restart doesn't end it. It logs to ~/.cua/cua-bot-update.log on that
+//   name and direct address from ~/.cua/host/config.json, which installs the matching cua-spacesd and restarts it. On a
+//   Mac whose runner is app-helper (after `cua host migrate`) the service is the Cua Spaces app's, which updates itself,
+//   so `host setup` changes nothing and only the CLI updates. The script runs outside cua-spacesd's process tree
+//   (systemd-run, setsid or perl's setsid on macOS and Linux, a WMI-created process on Windows), so that restart
+//   doesn't end it. It logs to ~/.cua/cua-bot-update.log on that
 //   computer, and the log's last line says whether it finished.
 // main.ts builds one with createUpdates(); web.ts serves GET /api/versions and POST /api/versions/update.
 import { exec, spawn } from "node:child_process";
@@ -46,8 +48,6 @@ export type UpdatesDeps = {
 	spaces: () => Promise<Space[]>;
 	/** Whether a Space is this computer's own desktop. */
 	isHere: (space: string) => Promise<boolean>;
-	/** cua's version on this computer, for when it has no Space. */
-	localCua: () => Promise<string | undefined>;
 	/** Runs a shell command (sh, or cmd.exe on Windows) on this computer or a Space and returns its output. */
 	run: (where: "here" | Space, command: string) => Promise<string>;
 	/** Whether this computer runs Windows. */
@@ -98,9 +98,24 @@ export function createUpdates(deps: UpdatesDeps) {
 		const computers = spaces.filter(isComputer);
 		const here = await Promise.all(computers.map((space) => deps.isHere(space.id).catch(() => false)));
 		const hereSpace = computers.find((_, index) => here[index]);
-		const hereCua = hereSpace?.version ?? (await deps.localCua().catch(() => undefined));
+		const others = computers.filter((space) => space !== hereSpace);
 		places.set("cua:here", { where: "here", windows: deps.hereWindows });
 		for (const space of computers) places.set(`cua:${space.id}`, { where: space, windows: isWindows(space) });
+		// The CLI the update script installs, on each computer. A Space's spacesd_version is a different number and can
+		// be stale. This computer may have no cua at all, so only other computers report a failed read.
+		const cuaVersion = (where: "here" | Space, windows: boolean) =>
+			deps.run(where, versionCommand(windows)).then((output) => {
+				const version = /cua\s+(\S+)/.exec(output)?.[1];
+				if (version === undefined) throw new Error(`cua --version printed ${JSON.stringify(output.trim().slice(-200))}`);
+				return version;
+			});
+		const [hereCua, otherCua] = await Promise.all([
+			cuaVersion("here", deps.hereWindows).catch(() => undefined),
+			Promise.all(others.map((space) => cuaVersion(space, isWindows(space)).catch((error: unknown) => {
+				errors.push(`Could not read cua's version on ${space.name ?? space.id}: ${error instanceof Error ? error.message : String(error)}`);
+				return undefined;
+			}))),
+		]);
 
 		const row = (target: Target, machine: string, isHere: boolean, what: VersionRow["what"], installed?: string, newest?: string): VersionRow => ({
 			target,
@@ -116,7 +131,7 @@ export function createUpdates(deps: UpdatesDeps) {
 			row("pi", hereMachine, true, "Pi", deps.installed(PI_PACKAGE), pi),
 			row("cua-sdk", hereMachine, true, "cua SDK", deps.installed(CUA_SDK_PACKAGE), sdk),
 			row("cua:here", hereMachine, true, "cua", hereCua, cua),
-			...computers.filter((space) => space !== hereSpace).map((space) => row(`cua:${space.id}`, space.name ?? space.id, false, "cua", space.version, cua)),
+			...others.map((space, index) => row(`cua:${space.id}`, space.name ?? space.id, false, "cua", otherCua[index], cua)),
 		];
 		await Promise.all(rows.map(async (r) => {
 			await refreshJob(r.target);
@@ -256,6 +271,13 @@ if ($r.ReturnValue -ne 0) { throw "Win32_Process.Create returned $($r.ReturnValu
 	].join("\n");
 }
 
+/** The command that prints `cua --version` of the CLI the update script installs, else of `cua` on PATH. Exported for tests. */
+export function versionCommand(windows: boolean): string {
+	return windows
+		? encoded("$ProgressPreference = 'SilentlyContinue'; $c = Join-Path $env:LOCALAPPDATA 'Programs\\cua\\bin\\cua.exe'; if (-not (Test-Path -LiteralPath $c)) { $c = 'cua' }; & $c --version")
+		: 'if [ "$(id -u)" = 0 ]; then c=/usr/local/bin/cua; else c="$HOME/.local/bin/cua"; fi; [ -x "$c" ] || c=cua; "$c" --version';
+}
+
 /** The command that prints the end of the update log. Exported for tests. */
 export function statusCommand(windows: boolean): string {
 	return windows
@@ -309,11 +331,6 @@ export async function latestCua(): Promise<string> {
 	const { versions } = (await getJson(CUA_RELEASES)) as { versions?: { cli?: string } };
 	if (typeof versions?.cli !== "string") throw new Error("the cua release manifest gave no CLI version");
 	return versions.cli;
-}
-
-/** `cua --version` on this computer's PATH. */
-export async function localCua(): Promise<string | undefined> {
-	return /cua\s+(\S+)/.exec(await shell("cua --version", { timeout: 15_000 }))?.[1];
 }
 
 /**

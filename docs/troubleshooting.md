@@ -43,6 +43,8 @@ Start with `node --env-file-if-exists=.env src/preflight.ts` while the bot is st
 
 **A cua update stays at Updating….** Read `~/.cua/cua-bot-update.log` on that computer. While its host service restarts, the Space doesn't answer, so the row can't read the log until it's back. If the update failed at `cua host setup`, run `cua host setup` there by hand with the same `--runner`, `--name` and, for a direct host, `--direct` as its `~/.cua/host/config.json`.
 
+**The live screen of a Mac fails with "Screen Recording is not granted to Cua Spaces yet".** The Mac's host service has lost its Screen Recording permission. `cua host status` on that Mac lists what's missing. When its runner is `launchd`, the service is the file `~/.cua/host/bin/cua-spacesd`, and macOS drops the permission whenever a cua update replaces that file; switching the old entry off and on in System Settings doesn't bring it back. Run `cua host migrate` there (with the Cua Spaces app installed) to move the service into the app, then allow Screen Recording and Accessibility for Cua Spaces at the Mac. The app's permission is expected to survive its updates.
+
 **An update of Pi or the cua SDK failed its check.** The row shows `pnpm check`'s errors. `package.json` and `pnpm-lock.yaml` are already back as they were. A big jump in a 0.x package can change its API, so cua-bot's code has to change before it can move to that release.
 
 **`start.py` refuses to start.** `data/cua-bot.pid.json` points at a live process that answers on the bot's port. Run `python stop.py` first.
