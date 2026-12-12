@@ -1,8 +1,8 @@
 diff --git a/dist/connection.js b/dist/connection.js
-index b0a0f7d..1ed2d35 100644
+index 89a2f2f..a491713 100644
 --- a/dist/connection.js
 +++ b/dist/connection.js
-@@ -425,7 +425,7 @@ function spawnTransport(command, token, events, ready) {
+@@ -442,7 +442,7 @@ function spawnTransport(command, token, events, ready) {
      const [program, ...args] = command;
      if (program === undefined)
          throw new RemoteError({ code: "spawn_error", message: "No daemon command" });
@@ -12,19 +12,15 @@ index b0a0f7d..1ed2d35 100644
          ? lost("pi-env connection lost")
          : new RemoteError({ code: "spawn_error", message: error.message, lost: true })));
 diff --git a/dist/ssh.js b/dist/ssh.js
-index 01ecc0e..ff020e2 100644
+index 70b75fe..8f9c99e 100644
 --- a/dist/ssh.js
 +++ b/dist/ssh.js
-@@ -91,7 +91,7 @@ const UPLOAD_TIMEOUT_MS = 300_000;
- function runSsh(target, command, options = {}) {
-     return new Promise((resolve, reject) => {
+@@ -117,3 +117,3 @@ function runSsh(target, command, options = {}) {
          const args = options.args ?? sshArguments(target);
 -        const child = spawn(target.ssh ?? "ssh", [...args, command], { stdio: ["pipe", "pipe", "pipe"] });
 +        const child = spawn(target.ssh ?? "ssh", [...args, command], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
          const timeoutMs = options.timeoutMs ?? SSH_TIMEOUT_MS;
-         const timer = setTimeout(() => {
-             child.kill();
-@@ -144,7 +144,7 @@ export async function scanHostKey(target) {
+@@ -183,7 +183,7 @@ export async function scanHostKey(target) {
          if (lines.length === 0)
              throw new Error(`No host key received from ${target.host}`);
          const fingerprints = await new Promise((resolve, reject) => {

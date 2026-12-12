@@ -49,4 +49,6 @@ Start with `node --env-file-if-exists=.env src/preflight.ts` while the bot is st
 
 **`start.py` refuses to start.** `data/cua-bot.pid.json` points at a live process that answers on the bot's port. Run `python stop.py` first.
 
+**Windows reports a Task Scheduler launch failure.** Check `data/logs/stdout.log` for the scheduler error or Python traceback. The account running the command must be signed in and able to register and run its own tasks. Run `python -B -m unittest discover -s test -p test_launcher.py` to test start, restart, and stop with a temporary loopback server and its own PID file.
+
 **The bot didn't come back after a restart.** Turn on Settings > General > Start when I sign in. It starts the bot when you sign in, not at boot, so a machine that sits at the sign-in screen stays off. If it's on and the bot still didn't start, look for the `--- start.py at` line in `data/logs/stdout.log`.

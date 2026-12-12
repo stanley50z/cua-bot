@@ -150,14 +150,18 @@ def write_pid_file(pid: int, port: int) -> None:
     temporary.replace(PID_PATH)
 
 
-# Flags that detach the service: no console window on Windows, new session on POSIX.
-def popen_flags() -> dict:
+# Start outside the launching session so closing an agent's Windows job cannot stop the bot.
+def launch_bot(node: str, env: dict[str, str]) -> int:
+    command = [node, "--env-file-if-exists=.env", "src/main.ts"]
     if os.name == "nt":
-        detached_process = 0x00000008
-        create_new_process_group = 0x00000200
-        create_no_window = 0x08000000
-        return {"creationflags": detached_process | create_new_process_group | create_no_window}
-    return {"start_new_session": True}
+        from windows_launch import launch
+
+        return launch(command, env)
+    with LOG_PATH.open("ab", buffering=0) as log:
+        return subprocess.Popen(
+            command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+            stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+        ).pid
 
 
 def port_accepts(port: int) -> bool:
@@ -245,33 +249,22 @@ def main() -> int:
     update_pi()
     env, port = child_environment(load_dotenv(ROOT / ".env"))
     LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    log_handle = LOG_PATH.open("ab", buffering=0)
     try:
-        process = subprocess.Popen(
-            [node, "--env-file-if-exists=.env", "src/main.ts"],
-            cwd=ROOT,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=log_handle,
-            stderr=subprocess.STDOUT,
-            **popen_flags(),
-        )
+        pid = launch_bot(node, env)
     except OSError as exc:
         print(f"failed to start node: {exc}", file=sys.stderr)
         return 1
-    finally:
-        log_handle.close()
 
     try:
-        write_pid_file(process.pid, port)
+        write_pid_file(pid, port)
     except OSError as exc:
-        print(f"started pid {process.pid} but could not write {PID_PATH}: {exc}", file=sys.stderr)
+        print(f"started pid {pid} but could not write {PID_PATH}: {exc}", file=sys.stderr)
         return 1
 
     deadline = time.monotonic() + LISTEN_TIMEOUT_S
     exited = False
     while time.monotonic() < deadline:
-        if not process_alive(process.pid):
+        if not process_alive(pid):
             exited = True
             break
         if port_accepts(port):
@@ -289,7 +282,7 @@ def main() -> int:
         print(f"cua-bot exited before it accepted connections on 127.0.0.1:{port}", file=sys.stderr)
     else:
         print(
-            f"cua-bot (pid {process.pid}) did not accept connections on 127.0.0.1:{port} within 10s. "
+            f"cua-bot (pid {pid}) did not accept connections on 127.0.0.1:{port} within 10s. "
             "It is still running; python stop.py will stop it.",
             file=sys.stderr,
         )

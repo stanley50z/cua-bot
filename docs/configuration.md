@@ -98,6 +98,8 @@ The coding tools reach any `Host` alias in your `~/.ssh/config`. cua-bot stores 
 2. Runs `pnpm update "@earendil-works/*"`. This moves the Pi packages to their newest release within `package.json`'s ranges, once that release is a day old (pnpm's minimum release age), and records it in the lockfile. Every other dependency stays pinned. It prints any version that changed; the full pnpm output goes to `data/logs/stdout.log`. If the update fails, for example offline, it says so and starts with the installed versions.
 3. Waits for the port to accept connections, then prints the `/say` URL and the web portal URL.
 
+On Windows, `start.py` and `restart.py` ask Task Scheduler to launch a windowless helper under the signed-in account. This lets the bot keep running when an agent session closes. Each launch creates a temporary `cua-bot-launch-…` task and removes it once the helper starts the process. The helper passes back the PID through shared memory, which also carries environment overrides. The task stores no credentials and has no sign-in trigger. Settings > General still controls sign-in startup.
+
 Every Pi package shares the same `^` range in `package.json` because each `pi-env` release requires the exact `pi-durable` of the same version. The update moves them together.
 
 It passes `CUABOT_PYTHON` (its own interpreter, or `pythonw.exe` beside it on Windows) to the service, which Settings > General uses for the sign-in entry and for `restart.py`. Run without a console, as at sign-in, `start.py` writes what it would print to `data/logs/stdout.log`.

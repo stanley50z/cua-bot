@@ -18,25 +18,26 @@ LOG_PATH = ROOT / "data" / "logs" / "stdout.log"
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
 
 
-# No console window and out of the caller's process tree: a new process group on Windows, a new session on POSIX.
-def detached() -> dict:
-    if os.name == "nt":
-        return {"creationflags": 0x00000008 | 0x00000200 | NO_WINDOW}  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-    return {"start_new_session": True}
-
-
+# Move the restart itself out of the caller's job before reporting success.
 def main() -> int:
     if "--detached" not in sys.argv:
+        if os.name == "nt":
+            from start import background_python
+            from windows_launch import launch
+
+            python = background_python()
+            launch([python, str(Path(__file__).resolve()), "--detached"], {**os.environ, "CUABOT_PYTHON": python})
+            return 0
         subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve()), "--detached"],
             cwd=ROOT,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            **detached(),
+            start_new_session=True,
         )
         return 0
-    # On Windows stop.py ends cua-bot's tree by parent pid, so let the first copy exit before it runs.
+    # Let the original launcher finish its cleanup before stop.py ends the bot's children.
     time.sleep(1)
     LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
     with LOG_PATH.open("a", encoding="utf-8") as log:
