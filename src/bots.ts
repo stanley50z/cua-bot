@@ -801,6 +801,13 @@ export async function createBots(deps: {
 	return {
 		list,
 		main: () => Number(root.id),
+		/** Run once after startup has attached the notification listeners for bots and open topics. */
+		async resumeAfterLogin() {
+			for (const { chat } of [...chats.values(), ...topicChats.values()]) {
+				await chat.ready();
+				await chat.resumeAfterLogin();
+			}
+		},
 		/** The bot's chat; the main bot's when `id` is undefined. Undefined for an unknown bot. */
 		async chat(id?: number): Promise<Chat | undefined> {
 			await pending;

@@ -14,6 +14,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { type FauxResponseFactory, type FauxResponseStep, fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { configure, createRegistry, defineExtension, defineTool, type Extension, Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { botLookup, createBots, createBotsExtension } from "../src/bots.ts";
 import { BOT_MESSAGE, type ChatEvent, type ChatItem, REACTION, reactionText, SEND_MESSAGE, SENT_MESSAGE, sentImageName, toChatItem, toChatLive } from "../src/chat.ts";
@@ -46,7 +47,7 @@ const SCRIPT: FauxResponseStep[] = [
 	end,
 ];
 
-async function open(responses = SCRIPT, images?: ImageProcessor, memoryNote: MemoryNote = async () => undefined, options: { extensions?: Extension[]; sent?: (text: string) => void; control?: ScreenControl; thisComputer?: BotServerDeps["thisComputer"] } = {}) {
+async function open(responses = SCRIPT, images?: ImageProcessor, memoryNote: MemoryNote = async () => undefined, options: { database?: string; extensions?: Extension[]; sent?: (text: string) => void; control?: ScreenControl; thisComputer?: BotServerDeps["thisComputer"] } = {}) {
 	const dir = await mkdtemp(join(tmpdir(), "cua-bot-chat-"));
 	const faux = fauxProvider();
 	const models = createModels();
@@ -57,7 +58,8 @@ async function open(responses = SCRIPT, images?: ImageProcessor, memoryNote: Mem
 	for (const extension of options.extensions ?? []) registry.install(extension);
 	const turns = createTurns(memoryNote);
 	registry.install(createBotsExtension({ agent: () => ({ model: MODEL }), turns, dir: join(dir, "bots"), sentDir: join(dir, "sent") }));
-	const harness = await Harness.open(new MemoryStorage(), { models, registry }, context);
+	const storage = options.database ? await openNodeSqliteStorage(options.database) : new MemoryStorage();
+	const harness = await Harness.open(storage, { models, registry }, context);
 	const root = await harness.root(context, { agent: { model: MODEL } });
 	harness.resume();
 	const bots = await createBots({ harness, lookup: botLookup(harness, root, join(dir, "bots")), context, agent: () => ({ model: MODEL }), memory: createMemory({ dir: join(dir, "memory") }), onError: (error) => assert.fail(String(error)), turns, sent: (_bot, text) => options.sent?.(text) });
@@ -397,6 +399,83 @@ const wentIdle = (events: ChatEvent[]) => {
 	const last = events.at(-1);
 	return events.some((event) => event.type === "live" && event.live.busy) && last?.type === "live" && !last.live.busy;
 };
+
+test("a login failure keeps the owner's follow-up across reload and resumes both inputs once on startup", async () => {
+	const started = Promise.withResolvers<void>();
+	const finish = Promise.withResolvers<void>();
+	const detail = 'OpenAI OAuth token request failed (400): { "error": "invalid_grant" }';
+	let seen: string[] = [];
+	const dir = await mkdtemp(join(tmpdir(), "cua-bot-login-"));
+	const database = join(dir, "chat.sqlite");
+	let bot = await open([
+		async () => {
+			started.resolve();
+			await finish.promise;
+			return fauxAssistantMessage([], { stopReason: "error", errorMessage: "OAuth refresh failed for openai: " + detail });
+		},
+	], undefined, undefined, { database });
+	try {
+		const events = await collect(bot.base, wentIdle, async () => {
+			await post(bot.base, "/api/chat", { text: "first" });
+			await started.promise;
+			const response = await post(bot.base, "/api/chat", { text: "second", whenBusy: "followUp" });
+			assert.equal(response.status, 202);
+			finish.resolve();
+		});
+		const page = await (await fetch(`${bot.base}/api/chat`)).json();
+		assert.equal(page.live.loginRequired, "OpenAI");
+		assert.deepEqual(page.live.queued.map((item: { text: string }) => item.text), ["second"]);
+		assert.deepEqual(events.at(-1), { type: "live", live: page.live });
+		const error = page.items.at(-1);
+		assert.equal(error.errorTitle, "Error: OpenAI login failed");
+		assert.equal(error.error, detail);
+		assert.equal(bot.faux.state.callCount, 1);
+
+		await bot.close();
+		bot = await open([(request) => {
+			seen = told(request);
+			return notes;
+		}], undefined, undefined, { database });
+		await bot.bots.resumeAfterLogin();
+		await bot.root.waitForIdle(context);
+		await bot.bots.resumeAfterLogin();
+		assert.deepEqual(seen, ["first", "second"]);
+		assert.equal(bot.faux.state.callCount, 1);
+		const after = await (await fetch(`${bot.base}/api/chat`)).json();
+		assert.deepEqual(after.items.flatMap((i: ChatItem) => i.kind === "user" ? [i.text] : []), ["first", "second"]);
+		assert.equal(after.live.loginRequired, undefined);
+	} finally {
+		finish.resolve();
+		await bot.close();
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("a login failure resumes an already recorded message, but other model failures stay stopped", async () => {
+	const error = (errorMessage: string) => fauxAssistantMessage([], { stopReason: "error", errorMessage });
+	const bot = await open([
+		error('OAuth refresh failed for openai: OpenAI OAuth token request failed (400): {\n  "error": "invalid_grant"\n}'),
+		notes,
+		error("Unknown model"),
+	]);
+	try {
+		const first = await bot.root.submit({ type: "input", content: "keep this" }, context);
+		assert.equal((await first.wait(context)).status, "unanswered");
+		await bot.bots.resumeAfterLogin();
+		await bot.root.waitForIdle(context);
+		assert.equal(bot.faux.state.callCount, 2);
+		const second = await bot.root.submit({ type: "input", content: "other error" }, context);
+		assert.equal((await second.wait(context)).status, "unanswered");
+		await bot.bots.resumeAfterLogin();
+		await bot.root.waitForIdle(context);
+		assert.equal(bot.faux.state.callCount, 3);
+		const page = await (await fetch(`${bot.base}/api/chat`)).json();
+		assert.equal(page.items.at(-1).error, "Unknown model");
+		assert.equal(page.items.at(-1).errorTitle, undefined);
+	} finally {
+		await bot.close();
+	}
+});
 
 test("a message sent while the bot works reaches it after the current tool round, in the same turn, right after its memory note", async () => {
 	const started = Promise.withResolvers<void>();

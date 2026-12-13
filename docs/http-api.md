@@ -20,7 +20,7 @@ Every `/api/chat*` route takes `?bot=<id>`, or a `bot` field in the POST body. W
 
 | Route | Does |
 | --- | --- |
-| `GET /api/chat` | Pages the transcript. |
+| `GET /api/chat` | Pages the transcript. A failed login refresh adds `errorTitle` to the assistant item and keeps the provider's detail in `error`. While waiting for sign-in, `live.loginRequired` names the provider and `live.queued` lists the owner's pending messages with their submission IDs. The event stream carries the same live state. |
 | `POST /api/chat` | `{"text", "images"?, "whenBusy"?}` sends a message without waiting for the answer. While the bot is busy, `"steer"` (the default) joins the current turn after the running tool round and ends a running `computer_use` call once its child's action in progress returns, and `"followUp"` waits for the turn to end. Text or an image is required. |
 | `GET /api/chat/image?entry=<id>&index=<n>` | Serves back one of the owner's images. |
 | `POST /api/chat/react` | `{"entryId", "emoji", "on"}` turns the owner's reaction to a reply on or off. Either change starts a turn, or queues behind the current one. |

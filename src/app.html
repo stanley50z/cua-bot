@@ -1829,7 +1829,10 @@ function renderChat() {
   const pinned = state.topic === null ? [] : state.topicMessages.map((item) => (item.kind === "assistant" ? { ...item, tools: [] } : item)).filter((item) => shows(item, results));
   if (pinned.length > 0 && visible.length > 0) visible.unshift({ kind: "thread-start" });
   visible.unshift(...pinned);
-  if (visible.length === 0 && !state.live.busy && state.queued.length === 0) {
+  // The server remembers messages waiting for sign-in, including ones sent from another tab.
+  const saved = state.live.queued ?? [];
+  const queue = [...saved, ...state.queued.filter((local) => !saved.some((item) => item.submissionId === local.submissionId))];
+  if (visible.length === 0 && !state.live.busy && queue.length === 0) {
     const bot = currentBot();
     const empty = el("div", "empty");
     if (state.topic !== null) {
@@ -1906,9 +1909,17 @@ function renderChat() {
       box.append(holder);
     }
   }
-  for (const queued of state.queued) {
+  for (const queued of queue) {
     const node = ownMessage(queued.text, "m me queued", queued.images.map(imageUrl));
-    node.append(el("span", "note", state.live.busy ? (queued.whenBusy === "steer" ? (state.live.tools.some((tool) => tool.name === "computer_use" && tool.status !== "done") ? "Stops the computer task after its current action. The bot reads it next" : "Reaches the bot after its current step") : "Queued until the current reply finishes") : "Sending…"));
+    let note = "Sending…";
+    if (queued.submissionId !== undefined) {
+      if (state.live.loginRequired) note = "Saved by cua-bot. It will retry after sign-in.";
+      else if (!state.live.busy) note = "Saved by cua-bot";
+      else if (queued.whenBusy === "followUp") note = "Queued until the current reply finishes";
+      else note = state.live.tools.some((tool) => tool.name === "computer_use" && tool.status !== "done")
+        ? "Stops the computer task after its current action. The bot reads it next" : "Reaches the bot after its current step";
+    }
+    node.append(el("span", "note", note));
     box.append(node);
   }
   if (state.live.busy) {
@@ -2262,7 +2273,12 @@ function renderReply(item, results, running, mine, into) {
     const approval = approvalFor(call.id);
     if (approval) node.append(approvalCard(approval));
   }
-  if (item.error) node.append(el("div", "error", item.error));
+  if (item.error) {
+    const error = el("div", "error");
+    if (item.errorTitle) error.append(el("strong", "", item.errorTitle));
+    error.append(el("div", "", item.error));
+    node.append(error);
+  }
   else if (item.aborted) node.append(el("div", "stopped", "Stopped."));
   const closed = node.childElementCount > shown;
   if (closed) node.append(stamp(item.at));
@@ -2301,8 +2317,8 @@ function renderLive() {
   const task = live.tools.find((tool) => tool.name === "computer_use" && tool.status !== "done");
   const driving = task !== undefined;
   const label = $("chat-state");
-  label.className = "state" + (live.retry ? " bad" : driving ? " drive" : live.busy ? " busy" : "");
-  label.textContent = live.retry ? `Retrying after an error: ${live.retry.error}` : driving ? "Using the computer" : live.busy ? (live.partial ? "Replying" : "Working") : "";
+  label.className = "state" + (live.loginRequired || live.retry ? " bad" : driving ? " drive" : live.busy ? " busy" : "");
+  label.textContent = live.loginRequired ? `Waiting for ${live.loginRequired} sign-in` : live.retry ? `Retrying after an error: ${live.retry.error}` : driving ? "Using the computer" : live.busy ? (live.partial ? "Replying" : "Working") : "";
   $("stop").hidden = !live.busy;
   // The pane shows one Space, the one the bots last drove, so a task on another Space while the owner has control
   // neither drives this screen nor waits for the owner. `view.driving` covers every bot's task there; the open bot's own task also counts while it is starting.
@@ -3086,7 +3102,9 @@ async function sendMessage(text, images = [], whenBusy = settings.whenBusy, topi
     $("msgs").scrollTop = $("msgs").scrollHeight;
   }
   try {
-    await request("POST", "/api/chat", { text, images, bot: state.bot, ...(topic === null ? {} : { topic }), whenBusy: queued.whenBusy });
+    const receipt = await request("POST", "/api/chat", { text, images, bot: state.bot, ...(topic === null ? {} : { topic }), whenBusy: queued.whenBusy });
+    queued.submissionId = receipt.submissionId;
+    if (state.queued.includes(queued)) renderChat();
     showChatError("");
     return true;
   } catch (error) {

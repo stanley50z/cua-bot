@@ -133,7 +133,7 @@ export type ChatItem =
 	/** The owner's reaction to the reply `target`. The app folds these onto their reply instead of showing them. */
 	| { id: number; kind: "reaction"; target: number; emoji: string; on: boolean; at: number }
 	/** `images` are the names of the images a send_message from inside another tool sent with its text, served at /sent/<name>. */
-	| { id: number; kind: "assistant"; text: string; at: number; tools: ChatTool[]; error?: string; aborted: boolean; images?: string[] }
+	| { id: number; kind: "assistant"; text: string; at: number; tools: ChatTool[]; errorTitle?: string; error?: string; aborted: boolean; images?: string[] }
 	/**
 	 * The images a send_message call sent, from its result: the call's text is in the reply just before. They come from the
 	 * result rather than the call so the chat shows them only once their files under data/sent/ exist.
@@ -153,6 +153,9 @@ export type ChatLive = {
 	/** `child` is the conversation a running computer_use call drives the Space from, and `space` that Space's name. */
 	tools: { callId: string; name: string; status: ToolSlot["status"]; output?: string; child?: number; space?: string }[];
 	retry?: { at: number; error: string };
+	loginRequired?: string;
+	/** Owner messages still in the durable inbox when a login failure stopped the run. */
+	queued?: { submissionId: number; text: string; images: ChatImage[]; whenBusy: WhenBusy }[];
 };
 
 export type ChatEvent =
@@ -168,6 +171,20 @@ export function textOf(content: string | readonly { type: string; text?: string 
 
 function imageCount(content: string | readonly { type: string }[]): number {
 	return typeof content === "string" ? 0 : content.filter((part) => part.type === "image").length;
+}
+
+// pi-ai prefixes the provider's original error with the ID of the sign-in it couldn't refresh.
+function loginFailure(message?: string) {
+	const match = /^OAuth refresh failed for (\S+?):\s*([\s\S]+)$/i.exec(message ?? "");
+	if (!match) return undefined;
+	const [, id, error] = match;
+	return { provider: id === "openai" ? "OpenAI" : id === "xai" ? "xAI" : id, error };
+}
+
+// The same failure identifies waiting chats on the wire and the turns to continue after sign-in.
+function waitingForLogin(live: Readonly<LiveState> | null) {
+	if (live?.run || live?.runFailure?.reason !== "model_error") return undefined;
+	return loginFailure(live.runFailure.detail)?.provider;
 }
 
 /** Convert one transcript entry to what the chat shows; bookkeeping entries return undefined. */
@@ -221,6 +238,8 @@ export function toChatItem(entry: EntryRecord): ChatItem | undefined {
 		);
 		const text = reply.timestamp < SENT_SINCE ? textOf(reply.content) : sentText(reply.content);
 		const aborted = reply.stopReason === "aborted";
+		const error = reply.stopReason === "error" ? reply.errorMessage ?? "The model returned an error." : undefined;
+		const login = loginFailure(error);
 		// A reply that only wrote private notes shows nothing.
 		if (text === "" && tools.length === 0 && !aborted && reply.stopReason !== "error") return undefined;
 		return {
@@ -230,7 +249,7 @@ export function toChatItem(entry: EntryRecord): ChatItem | undefined {
 			at: reply.timestamp,
 			tools,
 			aborted,
-			...(reply.stopReason === "error" ? { error: reply.errorMessage ?? "The model returned an error." } : {}),
+			...(login ? { errorTitle: `Error: ${login.provider} login failed`, error: login.error } : error === undefined ? {} : { error }),
 		};
 	}
 	if (ToolResultEntry.is(entry) && message?.role === "toolResult") {
@@ -391,6 +410,20 @@ export function createChat(deps: { harness: Harness; conversation: Conversation;
 			if (items.length > 0) emit({ type: "items", items });
 		}));
 
+	// A failed turn leaves later inputs in the inbox. Rebuild their bubbles even if the sender closed the tab.
+	async function chatState(state: Readonly<LiveState>, ctx: Context): Promise<ChatLive> {
+		const next = toChatLive(state);
+		const loginRequired = waitingForLogin(state);
+		if (!loginRequired) return next;
+		const inbox = await harness.snapshot(InboxDoc, conversation.id, ctx);
+		const queued = (inbox?.items ?? []).flatMap((item) => {
+			if (item.mode === "write" || item.entry !== undefined) return [];
+			const images = typeof item.content === "string" ? [] : item.content.filter((part) => part.type === "image");
+			return [{ submissionId: Number(item.id), text: textOf(item.content), images, whenBusy: item.mode }];
+		});
+		return { ...next, loginRequired, queued };
+	}
+
 	async function startWatch(): Promise<void> {
 		lastSeen = await newestEntry();
 		// Entries written outside a run, such as a topic's rename or outcome line (src/topics.ts), change no live state, so
@@ -404,12 +437,12 @@ export function createChat(deps: { harness: Harness; conversation: Conversation;
 			stopWatch = () => transcript.stop();
 			return;
 		}
-		live = toChatLive(watch.value);
+		live = await chatState(watch.value, context);
 		stopWatch = () => Promise.all([watch.stop(), transcript.stop()]);
 		// A failed call is skipped: the next value follows once the doc recovers.
 		watch.start(async (call, ctx) => {
 			if (call.kind !== "value") return;
-			live = toChatLive(call.value);
+			live = await chatState(call.value, ctx);
 			pumpEntries(ctx);
 			pump = pump.then(() => {
 				emit({ type: "live", live });
@@ -422,6 +455,12 @@ export function createChat(deps: { harness: Harness; conversation: Conversation;
 	return {
 		/** The conversation's id: the bot's, or the topic's. */
 		id: Number(conversation.id),
+		/** At startup after sign-in, continue the saved context and inbox without resubmitting any text. */
+		async resumeAfterLogin() {
+			await conversation.commit(async (tx) => {
+				if (waitingForLogin(await tx.doc(LiveDoc, conversation.id))) await conversation.admit(tx, { type: "continue" });
+			}, context);
+		},
 		/** A page of past messages, oldest first. Pass the returned `before` to get the page before it. */
 		async history(limit: number, before?: Cursor) {
 			const page = await conversation.entries({ order: "descending", ...first }, limit, before, context);

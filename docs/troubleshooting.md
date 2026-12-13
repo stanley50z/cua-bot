@@ -29,6 +29,12 @@ Start with `node --env-file-if-exists=.env src/preflight.ts` while the bot is st
 | `data/grok.json` | When Grok Bot forwarding was first turned on, and the last message forwarded from each Grok chat. |
 | `data/cua-bot.pid.json` | The running service's pid, written by `start.py` and removed by `stop.py`. |
 
+## Expired login
+
+If the chat says **Error: OpenAI login failed** and shows `invalid_grant`, renew the bot's sign-in on the computer running cua-bot. From the project folder, run `python stop.py`, then `node src/login.ts openai`. Complete the browser sign-in and wait for the terminal to confirm it saved the credential. Run `python start.py`. For xAI, use `node src/login.ts xai`.
+
+At startup, cua-bot resumes chats and open topics that stopped when a login refresh failed. It continues the saved turn and reads the queued messages even if the browser is closed. Other errors and manually stopped turns stay stopped.
+
 ## Common problems
 
 **A routine file change did nothing.** An invalid `routines.json` (bad JSON, bad cron, duplicate ids, more than 50 entries) is rejected whole. The log says why, and that bot's running routines keep going.

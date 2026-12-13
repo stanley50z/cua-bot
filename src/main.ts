@@ -181,6 +181,7 @@ const bots = await createBots({
 		}),
 });
 log(`bots: ${bots.list().map((bot) => bot.name).join(", ")}`);
+await bots.resumeAfterLogin();
 const synced = await syncRoutines(context);
 log(
 	`routines: ${synced.total} from ${routineDir()} (created ${synced.created}, updated ${synced.updated}, deleted ${synced.deleted}${synced.adopted ? ", adopted existing" : ""})`,
