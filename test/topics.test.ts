@@ -35,18 +35,21 @@ const sendOwner = (text: string) => fauxAssistantMessage([fauxToolCall(SEND_MESS
 const manage = (args: Record<string, string>) => fauxAssistantMessage([fauxToolCall("manage_topic", args)], { stopReason: "toolUse" });
 
 // The faux model answers by the last message it is asked about; every request's prompt is kept in `prompts`.
-async function open() {
+async function open(beforeClose?: () => Promise<void>) {
 	const faux = fauxProvider({ models: [{ id: "faux-1" }] });
 	const models = createModels();
 	models.setProvider(faux.provider);
 	const prompts: string[] = [];
-	const answer = (request: { messages: Message[] }) => {
+	const answer = async (request: { messages: Message[] }) => {
 		prompts.push(JSON.stringify(request));
 		const last = request.messages.findLast((message) => message.role !== "system");
 		if (last?.role === "toolResult") return fauxAssistantMessage([fauxText("Done.")]);
 		// A changed prompt section arrives as a system message after the newest user message.
 		const text = textOf(request.messages.findLast((message) => message.role === "user"));
-		if (text.startsWith("[topic] The owner closed")) return manage({ action: "close", outcome: "Dev found the Douyin login wall." });
+		if (text.startsWith("[topic] The owner closed")) {
+			await beforeClose?.();
+			return manage({ action: "close", outcome: "Dev found the Douyin login wall." });
+		}
 		if (text === "t3 investigate") return sendOwner("Investigating.");
 		if (text === "open a topic") return manage({ action: "create", name: "API credits", text: "Your Claude API access is off." });
 		if (text === "file the kanban note") return manage({ action: "assign", topic: "API credits", message: "kanban appears stalled" });
@@ -197,7 +200,13 @@ test("the bot opens, fills, renames, and closes a topic with manage_topic", { ti
 });
 
 test("a message newer than the fork is copied into the topic, and a message sits in one topic at a time", { timeout: 30_000 }, async () => {
-	const bot = await open();
+	// Reopen while the bot is answering, even on hosts where it can finish before the next HTTP request.
+	const answering = Promise.withResolvers<void>();
+	const reopened = Promise.withResolvers<void>();
+	const bot = await open(() => {
+		answering.resolve();
+		return reopened.promise;
+	});
 	try {
 		await bot.call("POST", "/api/chat", { text: "hello" });
 		await until(() => bot.chat(), (chat) => said(chat.items, "Social Media Kanban appears stalled."));
@@ -222,8 +231,10 @@ test("a message newer than the fork is copied into the topic, and a message sits
 
 		assert.equal((await bot.call("POST", `/api/topics/${b.id}/assign`, { entry: 999_999 })).status, 404);
 		assert.equal((await bot.call("POST", `/api/topics/${b.id}/close`)).status, 200);
+		await answering.promise;
 		assert.equal((await bot.call("POST", `/api/topics/${b.id}/assign`, { entry: later?.id })).status, 400, "a closed topic takes no messages");
 		assert.equal((await bot.call("POST", `/api/topics/${b.id}/reopen`)).status, 200);
+		reopened.resolve();
 		assert.equal(bot.bots.topics().find((t) => t.id === b.id)?.closed, undefined);
 		// The bot was already answering the close; its late close is refused, so the reopened topic stays open.
 		await until(async () => bot.bots, idle);
@@ -232,6 +243,7 @@ test("a message newer than the fork is copied into the topic, and a message sits
 		assert.equal((await bot.call("POST", `/api/topics/${b.id}/close`)).status, 200);
 		await until(async () => bot.bots.topics().find((t) => t.id === b.id)?.closed, (closed) => closed?.outcome !== undefined && closed.by === "owner");
 	} finally {
+		reopened.resolve();
 		await bot.close();
 	}
 });

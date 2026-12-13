@@ -12,26 +12,26 @@ importers:
   .:
     dependencies:
       '@earendil-works/chord':
-        specifier: ^1.9.1
-        version: 1.9.1(ws@8.23.1)
+        specifier: ^1.10.0
+        version: 1.10.0(ws@8.23.1)
       '@earendil-works/pi-ai':
-        specifier: ^1.9.1
-        version: 1.9.1(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)
+        specifier: ^1.10.0
+        version: 1.10.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)
       '@earendil-works/pi-codemode':
-        specifier: ^1.9.1
-        version: 1.9.1
+        specifier: ^1.10.0
+        version: 1.10.0
       '@earendil-works/pi-durable':
-        specifier: ^1.9.1
-        version: 1.9.1(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)
+        specifier: ^1.10.0
+        version: 1.10.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)
       '@earendil-works/pi-env':
-        specifier: ^1.9.1
-        version: 1.9.1(patch_hash=2b81cff82c34bc7c926d84d93b8605d17a5a6220ea325a098c10dc0b0fa74828)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)
+        specifier: ^1.10.0
+        version: 1.10.0(patch_hash=2b81cff82c34bc7c926d84d93b8605d17a5a6220ea325a098c10dc0b0fa74828)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)
       '@earendil-works/pi-mcp':
-        specifier: ^1.9.1
-        version: 1.9.1
+        specifier: ^1.10.0
+        version: 1.10.0
       '@trycua/cua':
-        specifier: ^0.31.16
-        version: 0.31.16
+        specifier: ^0.31.22
+        version: 0.31.22
       '@typesafe-ai/sdk':
         specifier: ^0.7.0
         version: 0.7.0
@@ -156,8 +156,8 @@ packages:
     resolution: {integrity: sha512-CvlZdpED5dsu21yK0DfpXksJWt1zeW09lY49hp7P9cA5Qedx/QkwEs1PfluSJjijH9i94oT9LmtgGWlPY8ISzw==}
     engines: {node: '>=6.9.0'}
 
-  '@earendil-works/chord@1.9.1':
-    resolution: {integrity: sha512-lnKKkVTbUOTk4O/rJt2RTDd0RHL8LUd5BloPrWUNCVPpN/uf+iUZzIfwugcGo2YkmPPlg4C/tiAXa93XWH2JnQ==}
+  '@earendil-works/chord@1.10.0':
+    resolution: {integrity: sha512-RSRSoswPhKkkSTTjQ7l7P0HfG+SDwbvLxWUmvZDu27AAhO4uHt1aZWxgXNSdhPMtuK5zKTMscU/vi/MEw7nWfg==}
     engines: {node: '>=22.19.0'}
     peerDependencies:
       esbuild: ^0.28.2
@@ -171,37 +171,37 @@ packages:
       ws:
         optional: true
 
-  '@earendil-works/pi-ai@1.9.1':
-    resolution: {integrity: sha512-FggSmghKAXQ6eV+Miyh92BND/T8/4ovgffeQfdylMNHtu9Rfw06ziRUtPhByNKPGKnOphytIyrHzFZZl6pkLdQ==}
+  '@earendil-works/pi-ai@1.10.0':
+    resolution: {integrity: sha512-hLqgzg3X5kNHgNAHo38LX/er0U3nDpsoO/bWRpGu79LcHzXv95oN1kuGx3xJBBIOu4TdEWhbZ0os2Bz7DEon8g==}
     engines: {node: '>=22.19.0'}
     hasBin: true
 
-  '@earendil-works/pi-codemode@1.9.1':
-    resolution: {integrity: sha512-hl5xmJAuHgJFcn/5L3TXqu3ylsJDyskHrwGEQXDt9YLE7PB6764hwUrkjyrc9XaD30Cs/bO+rwy99fFlW3Fg8w==}
+  '@earendil-works/pi-codemode@1.10.0':
+    resolution: {integrity: sha512-IRnv8LrzH/6W7Eb84MZpOMZiMazBX6BrOvOeOGOoFVF09Aan7nAvv4RuFJ68PB33Jpt+GeZsdWKLqdA0ymXXBA==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-durable@1.9.1':
-    resolution: {integrity: sha512-O6miezd1GCO+7y3JDNTBqKhINDqFp2/3VuCpUNw/kRxJpblCeV0WmunzE101+bZvFiQPmKGffYGQxVkmS17YGA==}
+  '@earendil-works/pi-durable@1.10.0':
+    resolution: {integrity: sha512-CrKWDomWRsxL+ees2uGbxNr31buKq+Pe1e4+dXMUwuH+MJfWloUQ+hB4Kb4ZmiclHG8UJYWBnwn25bV8mJA3bQ==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-env@1.9.1':
-    resolution: {integrity: sha512-pKd9b8enXrCKCknjyK/MBMug+0hrU14ajnI0HWO0aFAaeFXYvU8Zphc7ej7gnXvxIV1IxqeAxwh57BD4kWcBaw==}
+  '@earendil-works/pi-env@1.10.0':
+    resolution: {integrity: sha512-fAcnNifV7dR/glxukumXCOtFKEjKH2+ToX66oCZwwZypAuZ9eekLTJnxw5wVOkTN3zk83s2uqRLSoVLJvPV59w==}
     engines: {node: '>=22.19.0'}
 
   '@earendil-works/pi-images@0.1.1':
     resolution: {integrity: sha512-VJ9BmagUew162uPN8fpHbqeCwNmAzrolbrTtssw8L+Lt+U6MKPjadfGywrLrj1XMxLD56kEXID+2fS6sQYjmvw==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-mcp@1.9.1':
-    resolution: {integrity: sha512-Qn0CeWLMIGk6OZwZMiQQ7VOdZH81NkMvqVrHCmSVhmmZERbBTgc8xbSKQI/5Kb2/zbkjvRbn+yNReKP7Sr9/Kw==}
+  '@earendil-works/pi-mcp@1.10.0':
+    resolution: {integrity: sha512-GI0f3pUrA1i2wk3kVlMslHeRwc+euBygW2EiZTWrUxRdRxgVZUSy4Z8sq87YwDpzYnUd0y22Atmm9ZGvzQJyVA==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-schema@1.9.1':
-    resolution: {integrity: sha512-ytlBmE+JpuitEl0Hx41mMIt1h5T9yqBd89uF8Q4KLpvibXOa58VSGEBV6X6b3WNQ2lcLZ9fENT7Yt0upiTpzCg==}
+  '@earendil-works/pi-schema@1.10.0':
+    resolution: {integrity: sha512-G3moKAoiX9rrv6OXdT4JFyOuzJB7rqbqWE2iYFS+gu0brg+vttdL3iitEoTqztcmPBVMHwtmCSt0fDE1f7WCBQ==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-telemetry@1.9.1':
-    resolution: {integrity: sha512-9uywDQ+U8pa9HXTTVKHPZkOpNFMQDstflmORF+jCCWLmquYcxkXnm70HgmAvCYStoN8VF7ktvJv99+Bso2ne7g==}
+  '@earendil-works/pi-telemetry@1.10.0':
+    resolution: {integrity: sha512-70R8gy/oSRns1e58w1JJQiQjOtWcUdd7+uw5JJmtwRXkPZRsQGsJsmrZVs2qzlzadUKv8eNS9H7E4odUTXIqHw==}
     engines: {node: '>=22.19.0'}
 
   '@google/genai@3.6.1':
@@ -271,49 +271,46 @@ packages:
     resolution: {integrity: sha512-4zXqqxCPZFUQ5ByaqaCrMCiaKo2aJ7df05sVEy+hdWMtDzNXIkPoy8S0ZpgYZSrBAii/3YtLAAkfq92lNeEd0g==}
     engines: {node: '>=18.0.0'}
 
-  '@trycua/cua-darwin-arm64@0.31.16':
-    resolution: {integrity: sha512-ynw4FhNDxVtViTaeyy/yuu3nI6stceTtK8AxTXOMBh5lc4yRGXVZ1Xn1YQacDEx4bRL6/vEkaaWHKX23HQoZlQ==}
+  '@trycua/cua-darwin-arm64@0.31.22':
+    resolution: {integrity: sha512-gRsHrsRItzR+R8ubXwOr7LWsu+7aiVjnk7hrzMbWZzJOmOsLBy6645QGtLK/c+fTyOtLU0l7bFTxzjgBsEEduw==}
     cpu: [arm64]
     os: [darwin]
 
-  '@trycua/cua-darwin-x64@0.31.16':
-    resolution: {integrity: sha512-6HVMvvVT2WjU7Y4g/0/kG0rD+m2VjldTD9S3upOft1UIk2rpkmvlwF7HYbitEKo9qX0wy1/NVRE9//wShVY5Sg==}
+  '@trycua/cua-darwin-x64@0.31.22':
+    resolution: {integrity: sha512-5sARlFaPOElIAYr2Su5uEistltSqQA2DGtDlLY9DohfzJ/cn76SbAJV8Zv9NPQcMRFgW8rU/vQTzMnjxz6lt2g==}
     cpu: [x64]
     os: [darwin]
 
-  '@trycua/cua-linux-arm64-gnu@0.31.16':
-    resolution: {integrity: sha512-fG8AV18F4Zop4v+qGovBX0spBs+OR0+75e9Yong2BgOzOIewwHT1PCcA42aH934zPLmFtD3Hy5jojQM4rIQYPg==}
+  '@trycua/cua-linux-arm64-gnu@0.31.22':
+    resolution: {integrity: sha512-HHjLQDn8SM5n3wFN6eJC+5Y04/7bDIJ10gtT2b8tBfpJ1sPQe4wL/QY4aClHFp+7AHwC7uVfhD9QX/IK57SWaQ==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@trycua/cua-linux-x64-gnu@0.31.16':
-    resolution: {integrity: sha512-5eqANcU4GLyMuW30p2TC+nGrwCvGTfDhjwaRNNsQ4zXhroBaA9iv18rjnS6gQ457kaeLRO8YMvK2PiGZUNyJcA==}
+  '@trycua/cua-linux-x64-gnu@0.31.22':
+    resolution: {integrity: sha512-MHupNE/W/s7Cy2uXfCil7iDTOLGAVxjKVuRjcEbac4SwS5a6YuUpTGq86Jafzu6hwpVclBeh/Pu6d5bqqZOchg==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@trycua/cua-win32-arm64-msvc@0.31.16':
-    resolution: {integrity: sha512-JNTrDgSW5oZ3TJdmfqCz8qUtCWzSGZRB+wrBVuUcxsPH5b2eGYSjjiOI3KtmrNIFE62J3TmNO8sdyoQa2CSong==}
+  '@trycua/cua-win32-arm64-msvc@0.31.22':
+    resolution: {integrity: sha512-N7JJ6Ky+0Bs89zJNq0mODq+RgI1ksVDqQpq29UKjUwo2yOJt2Dksdr+uRDjj5KB86QYjiBwOnHQ15yF+5aKqjg==}
     cpu: [arm64]
     os: [win32]
 
-  '@trycua/cua-win32-x64-msvc@0.31.16':
-    resolution: {integrity: sha512-klIAJUD4Qk3Yn3xK9Ozut/m7os8bgV+MQQM5V44y2vz90V5BUvfXx6UtVUTDqZfRvzVk46S0bF3Xw6Q7xBo+Dw==}
+  '@trycua/cua-win32-x64-msvc@0.31.22':
+    resolution: {integrity: sha512-R0etvrvqr8/dtZp/O+HpKLPa3if8/xXPbFAXmhnObiZadpUQkzY9lQ0FjgP9EOB4D/MZcfY2wEzxlQfvcfo1yg==}
     cpu: [x64]
     os: [win32]
 
-  '@trycua/cua@0.31.16':
-    resolution: {integrity: sha512-m0TugtaYcgPzBjTqkqcoRLJ8M3xO1x/zPVkktuXpqmBJIGjBaRbsKGUAhM+3uyEqelR+DqdrP0CfYft+99lt5A==}
+  '@trycua/cua@0.31.22':
+    resolution: {integrity: sha512-7x1PQGC71hcP2fgPAoE/cW2BZA4xOxij+nsTwInIDW4NfTU8w2xBPRj9NKKkywIifZPmPxRgVff+wDBl+qPWpg==}
     hasBin: true
     peerDependencies:
       '@modelcontextprotocol/client': ^2.2.0
     peerDependenciesMeta:
       '@modelcontextprotocol/client':
         optional: true
-
-  '@types/node@26.6.11':
-    resolution: {integrity: sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==}
 
   '@types/node@26.6.5':
     resolution: {integrity: sha512-uMzsv9stDdofIZBx4UGh4Z9ZgXnGC9seRDscilBcTHAeOFk67MZg/k9bWVfO+bk4qZmG+l52hRnLwUiH2LnJTg==}
@@ -782,7 +779,7 @@ snapshots:
       '@aws-sdk/types': 3.975.2
       '@smithy/core': 3.42.0
       '@smithy/fetch-http-handler': 5.8.1
-      '@smithy/node-http-handler': 4.14.2
+      '@smithy/node-http-handler': 4.12.1
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
@@ -955,20 +952,20 @@ snapshots:
 
   '@babel/runtime@7.29.17': {}
 
-  '@earendil-works/chord@1.9.1(ws@8.23.1)':
+  '@earendil-works/chord@1.10.0(ws@8.23.1)':
     dependencies:
-      '@earendil-works/pi-schema': 1.9.1
-      '@earendil-works/pi-telemetry': 1.9.1
+      '@earendil-works/pi-schema': 1.10.0
+      '@earendil-works/pi-telemetry': 1.10.0
     optionalDependencies:
       ws: 8.23.1
 
-  '@earendil-works/pi-ai@1.9.1(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)':
+  '@earendil-works/pi-ai@1.10.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0
       '@aws-sdk/client-bedrock-runtime': 3.1127.0
       '@aws-sdk/credential-provider-node': 3.972.82
-      '@earendil-works/pi-schema': 1.9.1
-      '@earendil-works/pi-telemetry': 1.9.1
+      '@earendil-works/pi-schema': 1.10.0
+      '@earendil-works/pi-telemetry': 1.10.0
       '@google/genai': 3.6.1
       '@smithy/node-http-handler': 4.12.1
       http-proxy-agent: 9.1.0
@@ -988,18 +985,18 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-codemode@1.9.1':
+  '@earendil-works/pi-codemode@1.10.0':
     dependencies:
       quickjs-wasi: 3.6.2
 
-  '@earendil-works/pi-durable@1.9.1(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)':
+  '@earendil-works/pi-durable@1.10.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)':
     dependencies:
-      '@earendil-works/chord': 1.9.1(ws@8.23.1)
-      '@earendil-works/pi-ai': 1.9.1(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)
-      '@earendil-works/pi-codemode': 1.9.1
+      '@earendil-works/chord': 1.10.0(ws@8.23.1)
+      '@earendil-works/pi-ai': 1.10.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)
+      '@earendil-works/pi-codemode': 1.10.0
       '@earendil-works/pi-images': 0.1.1
-      '@earendil-works/pi-schema': 1.9.1
-      '@earendil-works/pi-telemetry': 1.9.1
+      '@earendil-works/pi-schema': 1.10.0
+      '@earendil-works/pi-telemetry': 1.10.0
       '@silvia-odwyer/photon': 0.3.3
       diff: 8.0.4
     transitivePeerDependencies:
@@ -1017,10 +1014,10 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-env@1.9.1(patch_hash=2b81cff82c34bc7c926d84d93b8605d17a5a6220ea325a098c10dc0b0fa74828)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)':
+  '@earendil-works/pi-env@1.10.0(patch_hash=2b81cff82c34bc7c926d84d93b8605d17a5a6220ea325a098c10dc0b0fa74828)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)':
     dependencies:
-      '@earendil-works/chord': 1.9.1(ws@8.23.1)
-      '@earendil-works/pi-durable': 1.9.1(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)
+      '@earendil-works/chord': 1.10.0(ws@8.23.1)
+      '@earendil-works/pi-durable': 1.10.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)
     transitivePeerDependencies:
       - '@modelcontextprotocol/sdk'
       - '@smithy/hash-node'
@@ -1038,14 +1035,14 @@ snapshots:
 
   '@earendil-works/pi-images@0.1.1': {}
 
-  '@earendil-works/pi-mcp@1.9.1':
+  '@earendil-works/pi-mcp@1.10.0':
     dependencies:
-      '@earendil-works/pi-schema': 1.9.1
+      '@earendil-works/pi-schema': 1.10.0
       cross-spawn: 7.1.2
 
-  '@earendil-works/pi-schema@1.9.1': {}
+  '@earendil-works/pi-schema@1.10.0': {}
 
-  '@earendil-works/pi-telemetry@1.9.1': {}
+  '@earendil-works/pi-telemetry@1.10.0': {}
 
   '@google/genai@3.6.1':
     dependencies:
@@ -1119,39 +1116,35 @@ snapshots:
     dependencies:
       tslib: 2.9.1
 
-  '@trycua/cua-darwin-arm64@0.31.16':
+  '@trycua/cua-darwin-arm64@0.31.22':
     optional: true
 
-  '@trycua/cua-darwin-x64@0.31.16':
+  '@trycua/cua-darwin-x64@0.31.22':
     optional: true
 
-  '@trycua/cua-linux-arm64-gnu@0.31.16':
+  '@trycua/cua-linux-arm64-gnu@0.31.22':
     optional: true
 
-  '@trycua/cua-linux-x64-gnu@0.31.16':
+  '@trycua/cua-linux-x64-gnu@0.31.22':
     optional: true
 
-  '@trycua/cua-win32-arm64-msvc@0.31.16':
+  '@trycua/cua-win32-arm64-msvc@0.31.22':
     optional: true
 
-  '@trycua/cua-win32-x64-msvc@0.31.16':
+  '@trycua/cua-win32-x64-msvc@0.31.22':
     optional: true
 
-  '@trycua/cua@0.31.16':
+  '@trycua/cua@0.31.22':
     dependencies:
       '@ubjs/core': 0.31.0-3
       '@ubjs/node': 0.31.0-3
     optionalDependencies:
-      '@trycua/cua-darwin-arm64': 0.31.16
-      '@trycua/cua-darwin-x64': 0.31.16
-      '@trycua/cua-linux-arm64-gnu': 0.31.16
-      '@trycua/cua-linux-x64-gnu': 0.31.16
-      '@trycua/cua-win32-arm64-msvc': 0.31.16
-      '@trycua/cua-win32-x64-msvc': 0.31.16
-
-  '@types/node@26.6.11':
-    dependencies:
-      undici-types: 8.9.0
+      '@trycua/cua-darwin-arm64': 0.31.22
+      '@trycua/cua-darwin-x64': 0.31.22
+      '@trycua/cua-linux-arm64-gnu': 0.31.22
+      '@trycua/cua-linux-x64-gnu': 0.31.22
+      '@trycua/cua-win32-arm64-msvc': 0.31.22
+      '@trycua/cua-win32-x64-msvc': 0.31.22
 
   '@types/node@26.6.5':
     dependencies:
@@ -1446,7 +1439,7 @@ snapshots:
       '@protobufjs/path': 1.1.2
       '@protobufjs/pool': 1.1.0
       '@protobufjs/utf8': 1.1.2
-      '@types/node': 26.6.11
+      '@types/node': 26.6.5
       long: 5.3.2
 
   proxy-agent-negotiate@1.1.0: {}

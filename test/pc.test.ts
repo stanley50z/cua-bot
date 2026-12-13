@@ -2,7 +2,7 @@
 // pcEnv, and only the script's output reaches the model. Run from the repo root:  node --test test/pc.test.ts
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -31,12 +31,14 @@ test("a codemode script runs bash and read on the PC", { timeout: 60_000 }, asyn
 		`console.log(JSON.stringify(file));`,
 	].join("\n");
 	let seen = "";
+	let prompt = "";
 	const faux = fauxProvider();
 	const models = createModels();
 	models.setProvider(faux.provider);
 	faux.setResponses([
 		() => fauxAssistantMessage([fauxToolCall("codemode", { code }, { id: "c1" })], { stopReason: "toolUse" }),
 		(request) => {
+			prompt = JSON.stringify(request.messages);
 			seen = toolText(request.messages);
 			return fauxAssistantMessage([fauxText("Done.")]);
 		},
@@ -49,6 +51,7 @@ test("a codemode script runs bash and read on the PC", { timeout: 60_000 }, asyn
 		const root = await harness.root(context, { agent: { model: { provider: "faux", modelId: "faux-1" } } });
 		const settled = await (await root.submit({ type: "input", content: "check the PC" }, context)).wait(context);
 		assert.equal(settled.status, "done");
+		assert.ok(prompt.includes(`run locally on ${hostname()} (${process.platform === "darwin" ? "macOS" : process.platform})`));
 		assert.match(seen, /hi-from-bash 0/, "bash ran on this computer");
 		assert.match(seen, /Job Package lives here/, "read returned the file");
 	} finally {
