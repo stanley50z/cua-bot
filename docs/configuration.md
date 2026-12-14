@@ -60,6 +60,8 @@ Copy `.env.example` to `.env`.
 | `EXECUTOR_API_KEY` | no | A key from Executor's API keys page. |
 | `CUA_SPACE_ID` | no | The default Space's id: the one `computer_use`, `space_bash` and `space_read` use when the bot names no Space, and the one the live screen shows until a computer-use task moves it. Defaults to the first in `~/.cua/spaces.json`. |
 | `CUA_MCP_COMMAND` | no | The `cua` CLI to run `cua mcp` with. Defaults to the Cua Spaces app's bundled `cua.exe` on Windows, else `cua` on PATH. |
+| `CUABOT_VOICE` | no | `on` enables [voice to text](web-portal.md#voice-to-text-experimental) for this host. Off by default. Settings > General changes it without a restart. |
+| `CUABOT_HANDY` | no | Path to the executable of the [Handy fork with file cleanup](https://github.com/stanley50z/Handy/tree/custom). By default cua-bot looks in Applications on macOS or LocalAppData and Program Files on Windows, then tries `handy` on PATH. |
 | `CUABOT_MODEL` | no | `"provider/model"`, overriding `default` in `models.json`. |
 | `CUABOT_REASONING` | no | The bots' reasoning effort: `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. Defaults to `medium`. A model that doesn't support the effort uses its nearest one. |
 | `CUABOT_AUTO_APPROVE_GMAIL_LABELS` | no | `on` lets bots add or remove your own Gmail labels without an approval card. Defaults to off. Settings > Approvals changes it. |

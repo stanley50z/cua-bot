@@ -3,7 +3,7 @@
 // Run from the repo root:  node --test test/web.test.ts
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -21,6 +21,7 @@ import { createLiveScreen, type InputEvent } from "../src/live-screen.ts";
 import { createScreenControl } from "../src/screen-control.ts";
 import type { ConnectionsSnapshot } from "../src/connections.ts";
 import { createBotServer, fromThisComputer } from "../src/web.ts";
+import { createVoice } from "../src/voice.ts";
 
 const context = BACKGROUND_CONTEXT;
 // Tue 2023-11-14T22:13:20Z.
@@ -95,6 +96,48 @@ async function api(session: Session, method: string, path: string, body?: unknow
 	const text = await response.text();
 	return { status: response.status, json: text.length > 0 ? (JSON.parse(text) as unknown) : undefined };
 }
+
+test("experimental dictation is opt-in, uses the uploaded bytes and removes temporary audio even on failure", async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "cua-voice-test-"));
+	const envFile = join(dir, ".env");
+	await writeFile(envFile, "OWNER_EMAIL=owner@example.org\n");
+	const audio = Buffer.from([82, 73, 70, 70, 0, 255, 128]);
+	const files: string[] = [];
+	const voice = createVoice({
+		envFile, enabled: false,
+		async transcribe(file) {
+			files.push(file);
+			assert.deepEqual(await readFile(file), audio);
+			if (files.length === 2) throw new Error("Handy failed");
+			return { text: "Original words", cleanupFailed: true };
+		},
+	});
+	const server = createBotServer({ context, voice, say: async () => assert.fail("dictation must not send a chat message") });
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	t.after(async () => {
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+		await rm(dir, { recursive: true, force: true });
+	});
+	const addr = server.address();
+	assert.ok(addr && typeof addr === "object");
+	const url = `http://127.0.0.1:${addr.port}/api/voice`;
+	const post = () => fetch(url, { method: "POST", headers: { "content-type": "audio/wav" }, body: audio });
+	const set = (enabled: unknown) => fetch(url, { method: "PUT", body: JSON.stringify({ enabled }) });
+	assert.deepEqual(await (await fetch(url)).json(), { enabled: false });
+	assert.equal((await post()).status, 403);
+	assert.equal((await set("yes")).status, 400);
+	assert.deepEqual(await (await set(true)).json(), { enabled: true });
+	assert.equal(await readFile(envFile, "utf8"), "OWNER_EMAIL=owner@example.org\nCUABOT_VOICE=on\n");
+	assert.equal((await fetch(url, { method: "POST", body: "not audio" })).status, 415);
+	assert.deepEqual(await (await post()).json(), { text: "Original words", cleanupFailed: true });
+	assert.equal((await post()).status, 500);
+	assert.equal(files.length, 2);
+	assert.notEqual(files[0], files[1]);
+	for (const file of files) assert.equal(existsSync(dirname(file)), false);
+	assert.deepEqual(await (await set(false)).json(), { enabled: false });
+	assert.equal((await post()).status, 403);
+	assert.equal(await readFile(envFile, "utf8"), "OWNER_EMAIL=owner@example.org\nCUABOT_VOICE=off\n");
+});
 
 test("GET / serves the web portal with chat, computer pane, and routines", { timeout: 20_000 }, async () => {
 	const session = await open();

@@ -37,6 +37,8 @@ At startup, cua-bot resumes chats and open topics that stopped when a login refr
 
 ## Common problems
 
+**The microphone is missing or transcription fails.** Check Settings > General > Voice to text and reload any other open tabs. Use HTTPS or localhost. On the bot host, check that [Handy's file cleanup fork](https://github.com/stanley50z/Handy/tree/custom) lists `--post-process` in `--help`. Set `CUABOT_HANDY` if the executable is elsewhere. Check the installed speech model and cleanup settings in Handy. The service records failures as `voice:` lines in `data/logs/cua-bot.log`. Crash reports are in `data/crash/`.
+
 **A routine file change did nothing.** An invalid `routines.json` (bad JSON, bad cron, duplicate ids, more than 50 entries) is rejected whole. The log says why, and that bot's running routines keep going.
 
 **A call to another machine hangs about 40 seconds, then fails.** The machine is asleep or unreachable. The next call tries again.

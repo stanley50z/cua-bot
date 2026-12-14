@@ -86,6 +86,18 @@ A bot talks to you only through its `send_message` tool ([src/bots.ts](../src/bo
 
 **Approval cards.** When the bot wants to email anyone but you, or delete something, a card appears under its reply. Edit the email if you like, then send or discard it. Nothing goes out until you click. See [How it works](architecture.md#approval-cards).
 
+## Voice to text (experimental)
+
+Turn on **Settings > General > Voice to text** on a host running the [Handy fork with file cleanup](https://github.com/stanley50z/Handy/tree/custom). The switch is off by default. Configure a downloaded speech model, a cleanup provider and a prompt in Handy on that host. Open the portal over HTTPS or localhost and allow microphone access when you first record.
+
+Click the microphone and speak. You can keep typing while recording.
+
+- **Send** or your usual send key transcribes the recording and submits one message with your text, quotes and images to the selected bot or topic.
+- **✓** adds the transcript to your draft for editing.
+- **×** or **Escape** discards the recording. Leaving the chat while the microphone is open also discards it.
+
+The browser uploads the audio when you click the checkmark or send. The bot host deletes the temporary WAV after Handy finishes. Handy sends the transcript to its configured cleanup provider. If cleanup fails, the original transcript stays in your draft for review. If transcription fails, the bot receives nothing.
+
 ## Pasted images
 
 Paste an image (a screenshot, or Copy image in a browser) into the message box and it waits there as a thumbnail; its ✕ removes it. Send with or without text, and the bot gets the images after your text.
@@ -198,7 +210,7 @@ The tab blurs users, SSH addresses, `direct:` Space ids and the database path, s
 
 ### General
 
-General opens first in Settings. It holds Start when I sign in and the Versions list.
+General opens first in Settings. It holds Start when I sign in, [Voice to text](#voice-to-text-experimental) and the Versions list.
 
 **Start when I sign in** (off by default) runs `start.py` each time you sign in to the bot's computer, so a restart doesn't leave the bots off until someone starts them. Unlike the Chat tab, it's saved on that computer, not in the browser ([src/autostart.ts](../src/autostart.ts)). None of these entries needs admin rights:
 

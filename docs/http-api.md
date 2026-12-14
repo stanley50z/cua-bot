@@ -12,6 +12,16 @@ Every route answers 403 when the `Host` header isn't `127.0.0.1`, `localhost`, `
 | --- | --- |
 | `POST /say` | Plain text in, plain text out, on the main bot. Waits for the reply. |
 
+## Voice to text
+
+| Route | Does |
+| --- | --- |
+| `GET /api/voice` | Returns `{"enabled":false}` by default. |
+| `PUT /api/voice` | Saves `{"enabled":true}` or `{"enabled":false}` for the host and returns the new setting. |
+| `POST /api/voice` | Takes a 16 kHz mono 16-bit PCM WAV as `audio/wav`. Returns `{text, cleanupFailed}` from [Handy](https://github.com/stanley50z/Handy/tree/custom). Returns 403 when disabled. |
+
+Transcription alone never sends a chat message. The portal uses `POST /api/chat` to submit the finished prompt.
+
 ## Chat
 
 Code: [src/chat.ts](../src/chat.ts).

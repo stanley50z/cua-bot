@@ -34,6 +34,7 @@ import { traceExtension } from "./trace.ts";
 import { createTurns } from "./turns.ts";
 import { createUpdates, dependencies, installedPackage, latestCua, latestPackage, runHere, updatePackages } from "./updates.ts";
 import { createBotServer } from "./web.ts";
+import { createVoice } from "./voice.ts";
 import { createModelSettings } from "./model-settings.ts";
 import { botAgent, botModel, botThinking, createBotModels } from "./models.ts";
 const PORT = Number(process.env.CUABOT_PORT || 43142);
@@ -261,7 +262,7 @@ const updates = createUpdates({
 });
 // Settings > Model: the model and reasoning effort in .env, applied to every bot without a restart.
 const modelSettings = createModelSettings({ models, apply: bots.applyAgent });
-createBotServer({ say: (text) => mainChat.say(text), bots, memory, memoryBots: () => bots.list(), images, context, log, control: screenControl, spaces: listSpaces, live, thisComputer: { addresses, isSpace: isThisComputer }, push, connections, autostart, updates, modelSettings, allowedHosts: ALLOWED_HOSTS, ...(approvals === undefined ? {} : { approvals }) }).listen(PORT, "127.0.0.1", () =>
+createBotServer({ say: (text) => mainChat.say(text), bots, memory, memoryBots: () => bots.list(), images, voice: createVoice(), context, log, control: screenControl, spaces: listSpaces, live, thisComputer: { addresses, isSpace: isThisComputer }, push, connections, autostart, updates, modelSettings, allowedHosts: ALLOWED_HOSTS, ...(approvals === undefined ? {} : { approvals }) }).listen(PORT, "127.0.0.1", () =>
 	log(`listening: web portal http://127.0.0.1:${PORT}/ · chat POST http://127.0.0.1:${PORT}/say`),
 );
 

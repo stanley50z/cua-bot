@@ -1,7 +1,7 @@
 // The web portal page, its service worker and its web app manifest, served by src/web.ts at GET /, GET /sw.js
 // and GET /manifest.webmanifest. The page and the worker live in
 // src/app.html and src/sw.js so they can be written as ordinary JavaScript; both are read once at startup.
-// LIBRARIES holds the browser builds of the page's two script dependencies, by the path src/web.ts serves each at.
+// LIBRARIES holds the browser scripts, including the WAV encoder loaded on demand for dictation.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -24,4 +24,5 @@ export const MANIFEST = JSON.stringify({
 export const LIBRARIES = new Map([
 	["/marked.js", readFileSync(join(dirname(resolve("marked")), "marked.umd.js"), "utf8")],
 	["/purify.js", readFileSync(resolve("dompurify/purify.min.js"), "utf8")],
+	["/wav-encode.js", readFileSync(resolve("@audio/encode-wav"), "utf8")],
 ]);

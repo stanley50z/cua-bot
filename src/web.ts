@@ -35,6 +35,7 @@ import {
 	updateRoutine,
 } from "./routines.ts";
 import { LIBRARIES, MANIFEST, PAGE, SERVICE_WORKER } from "./web-page.ts";
+import type { createVoice } from "./voice.ts";
 
 const MAX_BODY_BYTES = 64 * 1024;
 // POST /api/chat carries pasted images as base64, so it takes far more than the other JSON bodies.
@@ -125,6 +126,8 @@ export type BotServerDeps = {
 	approvals?: Approvals;
 	/** Fits pasted chat images to the model's limits, converting formats it does not take. Without it, images pass as they are. */
 	images?: ImageProcessor;
+	/** The bot host's experimental voice setting and Handy transcription. */
+	voice?: ReturnType<typeof createVoice>;
 	shotsDir?: string;
 	/** Where send_message copies the images bots send the owner, served at /sent/<name>. Defaults to data/sent/. */
 	sentDir?: string;
@@ -571,6 +574,7 @@ async function route(req: IncomingMessage, res: ServerResponse, deps: BotServerD
 	if (url.pathname.startsWith("/api/computer/")) return routeControl(req, res, deps, url, method);
 	if (url.pathname === "/api/push") return routePush(req, res, deps, method);
 	if (url.pathname === "/api/autostart") return routeAutostart(req, res, deps, method);
+	if (url.pathname === "/api/voice") return routeVoice(req, res, deps, method);
 	if (url.pathname === "/api/model") return routeModel(req, res, deps, method);
 	if (url.pathname.startsWith("/api/versions")) return routeVersions(req, res, deps, url, method);
 	if (method === "GET" && url.pathname === "/api/connections") {
@@ -584,6 +588,34 @@ async function route(req: IncomingMessage, res: ServerResponse, deps: BotServerD
 	if (url.pathname.startsWith("/api/approvals")) return routeApprovals(req, res, deps, url, method);
 	if (url.pathname.startsWith("/api/")) return routeApi(req, res, deps, url, method);
 	throw new HttpError(404, "not found");
+}
+
+// Both Add to draft and Send use this route. Only the normal chat route submits a prompt.
+async function routeVoice(req: IncomingMessage, res: ServerResponse, deps: BotServerDeps, method: string) {
+	const { voice } = deps;
+	if (!voice) throw new HttpError(404, "not found");
+	if (method === "GET") return sendJson(res, 200, { enabled: voice.enabled });
+	if (method === "PUT") {
+		const body = await readJson(req);
+		if (!body || typeof body !== "object" || !("enabled" in body) || typeof body.enabled !== "boolean") {
+			throw new HttpError(400, "enabled must be true or false");
+		}
+		voice.set(body.enabled);
+		return sendJson(res, 200, { enabled: voice.enabled });
+	}
+	if (method !== "POST") throw new HttpError(404, "not found");
+	if (!voice.enabled) throw new HttpError(403, "Voice to text is off in Settings > General.");
+	if (req.headers["content-type"] !== "audio/wav") throw new HttpError(415, "Expected a WAV recording.");
+	const cancel = new AbortController();
+	res.once("close", () => { if (!res.writableEnded) cancel.abort(); });
+	try {
+		const result = await voice.transcribe(req, cancel.signal);
+		if (result.cleanupFailed) deps.log?.("voice: Handy cleanup failed, returning the original transcript");
+		sendJson(res, 200, result);
+	} catch (error) {
+		if (!cancel.signal.aborted) deps.log?.("voice:", messageOf(error));
+		throw error;
+	}
 }
 
 // Web Push: the page reads the key to subscribe, then posts the browser's subscription.

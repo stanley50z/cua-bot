@@ -7,7 +7,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <!--
  The cua-bot web portal (Workbench layout), served by src/web.ts at GET /. One self-contained document:
- inline CSS and JS, no dependencies, works offline. Talks to /api/bots (the bot list and its edits),
+ inline CSS and JS with locally served libraries. Talks to /api/voice (Handy dictation), /api/bots (the bot list and its edits),
  /api/chat?bot=<id> (one bot's history, send, react, stop; ?topic=<id> for one of its topics), /api/topics (open, rename, fill, close, reopen),
  /api/chat/events (server-sent live state), /api/chat/computer, /api/computer/control, /api/push, /api/routines, /api/connections, /api/autostart, /api/model,
  /shots/, and /sent/ (images bots send). Registers /sw.js for Web Push once the owner turns notifications on. Links /manifest.webmanifest,
@@ -191,6 +191,10 @@ dialog .row .btn.danger { margin-right: auto; }
 .composer:focus-within { border-color: #9FB2C8; }
 .composer .input { flex: 1; min-width: 0; min-height: 44px; max-height: 200px; overflow-y: auto; outline: none; color: var(--ink); padding: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer .input:empty::before { content: attr(data-placeholder); color: var(--muted); pointer-events: none; }
+#voice-status { min-height: 36px; display: flex; align-items: center; gap: 7px; font-variant-numeric: tabular-nums; color: var(--muted); }
+#voice-status.recording { color: var(--bad); }
+#voice-status.recording::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.composer .icon:hover:not(:disabled):not(.primary) { background: var(--bg); }
 /* images pasted into the message box, sent with it */
 .attachments { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 8px; padding-top: 2px; }
 .attachments[hidden] { display: none; }
@@ -705,6 +709,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18
  <symbol id="i-mem" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M6 3.5h10l3 3v14H6z"/><path d="M9 10h7M9 14h7M9 18h4"/></symbol>
  <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></symbol>
  <symbol id="i-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+ <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/></symbol>
  <symbol id="i-stop" viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="1.5"/></symbol>
  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
  <symbol id="i-smile" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.2a4.2 4.2 0 0 0 7 0"/><path d="M9.2 9.6v.1M14.8 9.6v.1" stroke-width="2.4"/></symbol>
@@ -751,6 +756,10 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18
      <div class="target" id="target" hidden><span aria-hidden="true">◆</span><span>Replying in <b id="target-name"></b></span><button type="button" id="target-clear" aria-label="Send to the main chat instead" title="Send to the main chat instead"><svg><use href="#i-x"/></svg></button></div>
      <div class="attachments" id="attachments" aria-label="Images to send" hidden></div>
      <div class="input" id="input" contenteditable="plaintext-only" role="textbox" aria-multiline="true" aria-label="Message cua-bot" data-placeholder="Message cua-bot"></div>
+     <span id="voice-status" role="timer" hidden></span>
+     <button type="button" class="icon" id="voice-cancel" aria-label="Discard recording" title="Discard recording (Esc)" hidden><svg><use href="#i-x"/></svg></button>
+     <button type="button" class="icon" id="voice-draft" aria-label="Add transcript to draft" title="Add transcript to draft" hidden><svg><use href="#i-check"/></svg></button>
+     <button type="button" class="icon" id="voice-start" aria-label="Record voice" title="Record voice" hidden><svg><use href="#i-mic"/></svg></button>
      <button type="button" class="icon" id="stop" aria-label="Stop the current reply" title="Stop the current reply" hidden><svg><use href="#i-stop"/></svg></button>
      <button type="submit" class="icon primary" id="send" aria-label="Send" title="Send (Enter)"><svg><use href="#i-send"/></svg></button>
     </form>
@@ -795,6 +804,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18
     <div class="banner" id="general-error" role="alert" hidden></div>
     <div class="settings">
      <label class="setting"><span><b>Start when I sign in</b><small id="autostart-hint">Runs start.py each time you sign in to this computer, so a restart doesn't leave the bots off until someone starts them.</small></span><input type="checkbox" id="set-autostart" disabled></label>
+     <label class="setting"><span><b>Voice to text (experimental)</b><small>Show a microphone in chat on all devices. Requires the custom Handy fork on the bot host. Handy sends the transcript to its configured cleanup provider.</small></span><input type="checkbox" id="set-voice" disabled></label>
      <div class="versions-head"><h2>Versions</h2><button type="button" class="btn primary" id="versions-all" hidden></button></div>
      <p class="versions-note">Pi and the cua SDK are cua-bot's packages on this computer; updating them checks the build, then restarts cua-bot. cua updates on every computer with a Cua Space, through that Space, and restarts its Cua host service (a Mac whose service runs in the Cua Spaces app gets that from the app's own updates). Each computer logs its cua update to ~/.cua/cua-bot-update.log.</p>
      <table class="versions"><thead><tr><th>Computer</th><th>What</th><th>Installed</th><th>Latest</th><th></th></tr></thead><tbody id="versions-rows"></tbody></table>
@@ -940,9 +950,9 @@ function icon(id) {
   return svg;
 }
 
-async function request(method, path, payload) {
-  const options = { method, headers: { "content-type": "application/json" } };
-  if (payload !== undefined) options.body = JSON.stringify(payload);
+async function request(method, path, payload, signal) {
+  const options = { method, signal, headers: { "content-type": payload instanceof Blob ? payload.type : "application/json" } };
+  if (payload !== undefined) options.body = payload instanceof Blob ? payload : JSON.stringify(payload);
   const response = await fetch(path, options);
   if (response.status === 204) return undefined;
   const data = await response.json().catch(() => ({}));
@@ -1349,8 +1359,8 @@ function inputParts() {
 
 // The text the bot receives: the box's chips as markdown blockquotes and the owner's text between them, in order,
 // each part separated by a blank line.
-function composedText() {
-  return inputParts().map((part) => ("quote" in part ? blockquote(part.quote) : part.text.trim()))
+function composedText(parts) {
+  return parts.map((part) => ("quote" in part ? blockquote(part.quote) : part.text.trim()))
     .filter((part) => part !== "").join("\n\n");
 }
 
@@ -1363,12 +1373,17 @@ function saveDraft(key, parts) {
   if (parts.length === 0) localStorage.removeItem(draftKey(key));
   else localStorage.setItem(draftKey(key), JSON.stringify(parts));
 }
+function readDraft(key) {
+  try {
+    const parts = JSON.parse(localStorage.getItem(draftKey(key)) ?? localStorage.getItem(SHARED_DRAFT_KEY) ?? "[]");
+    if (Array.isArray(parts)) return parts;
+  } catch { /* unreadable: start empty */ }
+  return [];
+}
 function restoreDraft() {
   if (state.bot == null) return; // the bot list failed to load, so no bot is open
-  let parts = [];
-  try { parts = JSON.parse(localStorage.getItem(draftKey(chatKey())) ?? localStorage.getItem(SHARED_DRAFT_KEY) ?? "[]"); } catch { /* unreadable: start empty */ }
+  const parts = readDraft(chatKey());
   localStorage.removeItem(SHARED_DRAFT_KEY);
-  if (!Array.isArray(parts)) parts = [];
   caret = null;
   $("input").replaceChildren(...parts.map((part) =>
     typeof part?.quote === "string" ? quoteChip(part.quote) : document.createTextNode(String(part?.text ?? ""))));
@@ -2882,6 +2897,7 @@ async function selectBot(id, push = false, topic = null) {
   if (topic !== null && !state.topics.some((t) => t.id === topic && t.bot === id && !t.closed)) topic = null;
   const botSwitched = id !== state.bot;
   const switched = botSwitched || topic !== state.topic;
+  if (switched) leaveVoice();
   state.bot = id;
   state.topic = topic;
   // The message box's topic label belongs to the bot's main chat; a topic on screen holds its own.
@@ -3093,16 +3109,16 @@ $("b-delete").addEventListener("click", async () => {
 // the chat on screen shows queued until it lands there; one sent from the main chat to a topic (Reply in topic) lands
 // in the topic, whose card shows it. `whenBusy` is what it does if the bot is busy. Resolves to whether it went; a
 // failure shows in the chat's error line.
-async function sendMessage(text, images = [], whenBusy = settings.whenBusy, topic = state.topic) {
+async function sendMessage(text, images, whenBusy, topic, bot) {
   const queued = { text, images, whenBusy };
-  const shown = topic === state.topic;
+  const shown = bot === state.bot && topic === state.topic;
   if (shown) {
     state.queued.push(queued);
     renderChat();
     $("msgs").scrollTop = $("msgs").scrollHeight;
   }
   try {
-    const receipt = await request("POST", "/api/chat", { text, images, bot: state.bot, ...(topic === null ? {} : { topic }), whenBusy: queued.whenBusy });
+    const receipt = await request("POST", "/api/chat", { text, images, bot, ...(topic === null ? {} : { topic }), whenBusy: queued.whenBusy });
     queued.submissionId = receipt.submissionId;
     if (state.queued.includes(queued)) renderChat();
     showChatError("");
@@ -3169,25 +3185,145 @@ $("input").addEventListener("paste", async (event) => {
   } catch (error) { showChatError("Could not read the pasted image: " + error.message); }
 });
 
+/* ---------- experimental voice to text ---------- */
+// The mic captures only on this client. The bot host runs Handy when the user checks the recording or sends it.
+let voice = null;
+function renderVoice() {
+  const recording = voice?.phase === "recording";
+  $("voice-start").hidden = !$("set-voice").checked || !!voice;
+  $("voice-cancel").hidden = $("voice-status").hidden = !voice;
+  $("voice-draft").hidden = !recording;
+  $("send").disabled = !!voice && !recording;
+  $("voice-status").classList.toggle("recording", recording);
+  if (!voice) return;
+  if (!recording) {
+    $("voice-status").textContent = voice.phase === "opening" ? "Opening mic…" : "Transcribing…";
+    return;
+  }
+  const seconds = Math.floor((performance.now() - voice.started) / 1000);
+  $("voice-status").textContent = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+}
+
+function releaseMic(clip) {
+  clearInterval(clip.timer);
+  if (clip.recorder?.state === "recording") clip.recorder.stop();
+  clip.stream?.getTracks().forEach((track) => track.stop());
+}
+function cancelVoice() {
+  if (!voice) return;
+  voice.cancel.abort();
+  releaseMic(voice);
+  voice = null;
+  renderVoice();
+}
+// Stop recording on navigation. A finished upload stays attached to the chat that requested it.
+function leaveVoice() {
+  if (voice?.phase === "transcribing") { voice = null; renderVoice(); }
+  else cancelVoice();
+}
+
+async function startVoice() {
+  const clip = { phase: "opening", cancel: new AbortController(), chunks: [] };
+  voice = clip;
+  renderVoice();
+  showChatError("");
+  try {
+    if (!window.isSecureContext) throw new Error("Open the portal over HTTPS or localhost to use the microphone.");
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new Error("This browser cannot record audio.");
+    clip.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
+    if (voice !== clip) { releaseMic(clip); return; }
+    const recorder = clip.recorder = new MediaRecorder(clip.stream);
+    recorder.ondataavailable = (event) => clip.chunks.push(event.data);
+    recorder.onstop = () => {
+      if (voice === clip && clip.phase === "recording") {
+        cancelVoice();
+        showChatError("The microphone disconnected. Your message was not sent.");
+      }
+    };
+    recorder.start();
+    clip.phase = "recording";
+    clip.started = performance.now();
+    clip.timer = setInterval(renderVoice, 1000);
+    renderVoice();
+    focusChat();
+  } catch (error) {
+    if (voice !== clip) return;
+    cancelVoice();
+    showChatError(error.name === "NotAllowedError" ? "Allow microphone access for this site to record." : error.message);
+  }
+}
+
+// Wait for the recorder's last chunk. Decoding at Handy's sample rate resamples the browser's native format.
+async function finishVoice(clip) {
+  clip.phase = "transcribing";
+  renderVoice();
+  const { signal } = clip.cancel;
+  try {
+    await new Promise((resolve, reject) => {
+      clip.recorder.onstop = resolve;
+      clip.recorder.onerror = () => reject(new Error("Could not finish recording."));
+      releaseMic(clip);
+    });
+    signal.throwIfAborted();
+    const bytes = await new Blob(clip.chunks).arrayBuffer();
+    const audio = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(bytes);
+    const { default: wav } = await import("/wav-encode.js");
+    const encoder = await wav({ sampleRate: audio.sampleRate });
+    encoder.encode([audio.getChannelData(0)]);
+    const result = await request("POST", "/api/voice", new Blob([encoder.flush()], { type: "audio/wav" }), signal);
+    if (!result.text) throw new Error("No speech detected. Try recording again.");
+    if (result.cleanupFailed) showChatError("Handy cleanup failed. Review the original transcript in your draft before sending.");
+    return result;
+  } catch (error) {
+    if (!signal.aborted) showChatError("Voice to text failed: " + error.message);
+  } finally {
+    if (voice === clip) { voice = null; renderVoice(); }
+  }
+}
+
+// A transcription may finish after the owner has started a new draft or opened another bot.
+function addToDraft(key, parts, before = false) {
+  if (!parts.length) return;
+  const draft = key === chatKey() ? inputParts() : readDraft(key);
+  const gap = draft.length ? [{ text: "\n" }] : [];
+  saveDraft(key, before ? [...parts, ...gap, ...draft] : [...draft, ...gap, ...parts]);
+  if (key === chatKey()) { restoreDraft(); focusChat(); }
+}
+$("voice-start").addEventListener("click", startVoice);
+$("voice-cancel").addEventListener("click", cancelVoice);
+$("voice-draft").addEventListener("click", async () => {
+  const key = chatKey();
+  const result = await finishVoice(voice);
+  if (result) addToDraft(key, [{ text: result.text }]);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && voice) { event.preventDefault(); cancelVoice(); }
+});
+window.addEventListener("pagehide", cancelVoice);
+
 // Sends what's in the composer with `whenBusy`. The send button and the send key use the setting; the composer's
 // keydown passes the other method for the other key.
 // A send from the main chat with a topic label goes to that topic, and the label clears once it went.
 async function sendComposer(whenBusy) {
+  if (voice && voice.phase !== "recording") return;
   const input = $("input");
-  const text = composedText();
-  const key = chatKey(), images = imagesOf(key), target = sendTarget();
-  if (text === "" && images.length === 0) return;
+  const key = chatKey(), images = imagesOf(key), target = sendTarget(), bot = state.bot;
   const parts = inputParts();
+  if (!voice && composedText(parts) === "" && images.length === 0) return;
   const sending = images.splice(0);
   input.replaceChildren();
   renderAttachments();
-  if (await sendMessage(text, sending, whenBusy, target)) {
-    if (state.topic === null && state.replyTo === target) { state.replyTo = null; renderTarget(); }
+  let ready = true;
+  if (voice) {
+    const speech = await finishVoice(voice);
+    if (speech) parts.push({ text: (parts.length ? "\n\n" : "") + speech.text });
+    ready = !!speech && !speech.cleanupFailed;
+  }
+  if (ready && await sendMessage(composedText(parts), sending, whenBusy, target, bot)) {
+    if (key === chatKey() && state.topic === null && state.replyTo === target) { state.replyTo = null; renderTarget(); }
     return;
   }
-  // The owner may have opened another chat meanwhile, so the message goes back to the chat it was for.
-  saveDraft(key, parts);
-  if (key === chatKey()) restoreDraft();
+  addToDraft(key, parts, true);
   images.unshift(...sending);
   renderAttachments();
 }
@@ -3320,6 +3456,7 @@ function savePlace(push) {
 // its newest message comes back at its newest, past whatever arrived meanwhile; `chatLeftAtEnd` remembers that.
 let chatLeftAtEnd = true;
 function showView(view, tab = place.tab, pane = "detail") {
+  if (view !== "chat" || (phone.matches && pane !== "detail")) leaveVoice();
   const box = $("msgs");
   if (box.getClientRects().length > 0) chatLeftAtEnd = chatAtEnd();
   place = { view, tab, pane };
@@ -3432,6 +3569,22 @@ $("set-auto-labels").addEventListener("change", async () => {
   try { showApprovalSettings(await request("PUT", "/api/approvals/settings", { autoLabels: wanted })); showApprovalsError(""); }
   catch (error) { input.checked = !wanted; input.disabled = false; showApprovalsError("Could not change it: " + error.message); }
 });
+
+// This switch is shared by all browsers connecting to the host. The server also enforces it on uploads.
+async function voiceSetting(method = "GET") {
+  const input = $("set-voice");
+  input.disabled = true;
+  try {
+    const result = await request(method, "/api/voice", method === "PUT" ? { enabled: input.checked } : undefined);
+    input.checked = result.enabled;
+    if (!result.enabled) cancelVoice();
+    renderVoice();
+  } catch (error) {
+    if (method === "PUT") input.checked = !input.checked;
+    showGeneralError("Could not read or save the voice setting: " + error.message);
+  } finally { input.disabled = false; }
+}
+$("set-voice").addEventListener("change", () => voiceSetting("PUT"));
 
 /* ---------- general: start at sign-in ---------- */
 // Start at sign-in lives on the bot's computer (src/autostart.ts), not in this browser, so the toggle reads and
@@ -4109,6 +4262,7 @@ const start = readPlace();
 if (phone.matches && location.hash === "") start.pane = "list";
 memoryView.tag = start.tag;
 showView(start.view, start.tab, start.pane);
+voiceSetting();
 loadBots().then(() => { selectBot(start.bot ?? mainId(), false, start.topic); loadView(); });
 loadApprovals();
 showNotifyState();
