@@ -168,10 +168,9 @@ export function createMemory(options: { dir: string; now?: () => Date; relevance
 
 	/** Every fact: profile in file order, then log facts oldest first. */
 	async function all(): Promise<{ profile: Fact[]; log: Fact[] }> {
-		const profile = factsIn(await readText(profileFile), "profile", "profile.md");
-		const log: Fact[] = [];
-		for (const name of await logFiles()) log.push(...factsIn(await readText(join(logDir, name)), "log", `log/${name}`));
-		return { profile, log };
+		const [text, names] = await Promise.all([readText(profileFile), logFiles()]);
+		const months = await Promise.all(names.map(async (name) => factsIn(await readText(join(logDir, name)), "log", `log/${name}`)));
+		return { profile: factsIn(text, "profile", "profile.md"), log: months.flat() };
 	}
 
 	// The facts with one of these tags, split the way a bot gets them: its memory section shows `profile` and
@@ -382,9 +381,8 @@ export function createMemory(options: { dir: string; now?: () => Date; relevance
 		 * in KEYWORD_RARITY of all the bot's facts, and no records.
 		 */
 		async searchMessage(message: string, seen: ReadonlySet<string>, bot?: BotRef): Promise<{ facts: Fact[]; records: string[]; keywords?: string[] }> {
-			const { profile, recent, older } = await recall(seen);
+			const [{ profile, recent, older }, records] = await Promise.all([recall(seen), relevance ? workLog(bot) : []]);
 			if (relevance !== undefined) {
-				const records = await workLog(bot);
 				if (older.length + records.length === 0 || normalize(message) === "") return { facts: [], records: [] };
 				let scores: number[];
 				try {

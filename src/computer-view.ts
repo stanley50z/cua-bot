@@ -26,8 +26,10 @@ export type ComputerSnapshot = {
 const SHOT_FILE = /^\d{4}-\d{2}-\d{2}T[\d-]+Z(-\d+)?\.png$/;
 
 async function newestShot(dir: string): Promise<ComputerSnapshot["shot"]> {
-	const names = (await readdir(dir).catch(() => [] as string[])).filter((name) => SHOT_FILE.test(name)).sort();
-	const name = names.at(-1);
+	let name: string | undefined;
+	for (const file of await readdir(dir).catch(() => [] as string[])) {
+		if ((name === undefined || file > name) && SHOT_FILE.test(file)) name = file;
+	}
 	if (name === undefined) return undefined;
 	const info = await stat(join(dir, name)).catch(() => undefined);
 	return info === undefined ? undefined : { name, at: info.mtimeMs };
@@ -61,19 +63,22 @@ export function createComputerView(deps: {
 		const id = running ?? found?.run;
 		return { ...(id === undefined ? {} : { id }), ...(found?.topic === undefined ? {} : { topic: found.topic }) };
 	}
+	// The step log, screenshot folder and Space name come from independent sources.
+	async function task(running?: ConversationId) {
+		const { id, topic } = await latestRun(running);
+		if (id === undefined) return { steps: [] };
+		const [child, taskSpace] = await Promise.all([harness.conversation(id, context), taskSpaceName(harness, id, context)]);
+		const steps = child === undefined ? [] : await stepsOf((cursor) => child.entries({ order: "ascending" }, 200, cursor, context));
+		return { steps, ...(taskSpace === undefined ? {} : { taskSpace }), ...(topic === undefined ? {} : { topic }) };
+	}
 	return {
 		/** Read the pane's state now. `running` names the child of a computer_use call in progress, when known. */
 		async snapshot(running?: ConversationId): Promise<ComputerSnapshot> {
-			const { id: childId, topic } = await latestRun(running);
-			const child = childId === undefined ? undefined : await harness.conversation(childId, context);
-			const taskSpace = childId === undefined ? undefined : await taskSpaceName(harness, childId, context);
-			const space = await deps.space?.();
+			const [run, shot, space] = await Promise.all([task(running), newestShot(shotsDir), deps.space?.()]);
 			return {
+				...run,
 				...(space === undefined ? {} : { space }),
-				...(taskSpace === undefined ? {} : { taskSpace }),
-				...(topic === undefined ? {} : { topic }),
-				...(await newestShot(shotsDir).then((shot) => (shot === undefined ? {} : { shot }))),
-				steps: child === undefined ? [] : await stepsOf((cursor) => child.entries({ order: "ascending" }, 200, cursor, context)),
+				...(shot === undefined ? {} : { shot }),
 			};
 		},
 	};

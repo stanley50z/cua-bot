@@ -51,6 +51,15 @@ test("machines merge by target, this computer keeps its aliases, and Spaces sit 
 	assert.equal(snapshot.checkedAt, 7);
 });
 
+test("SSH probes start while the Space list is still in flight", async () => {
+	const spaces = Promise.withResolvers<[]>();
+	const probe = Promise.withResolvers<boolean>();
+	const pending = createConnections(deps({ spaces: () => spaces.promise, probe: () => { probe.resolve(true); return probe.promise; } }))();
+	await probe.promise;
+	spaces.resolve([]);
+	assert.ok((await pending).machines.every((machine) => machine.online));
+});
+
 test("when Cua can't list its Spaces, the registry's show with the reason", async () => {
 	const snapshot = await createConnections(
 		deps({

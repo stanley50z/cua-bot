@@ -114,6 +114,35 @@ async function collect(base: string, done: (events: ChatEvent[]) => boolean, act
 	return events;
 }
 
+test("the portal stream sends only new text between snapshots and resets on replacement", async (t) => {
+	const bot = await open();
+	const cancel = new AbortController();
+	try {
+		const chat = await bot.bots.chat();
+		assert.ok(chat);
+		const live = (partial: string) => ({ partial, busy: true, tools: [] });
+		t.mock.method(chat, "subscribe", (listener: (event: ChatEvent) => void) => {
+			for (const text of ["A", "ABC", "ABC", "Revised"]) listener({ type: "live", live: live(text) });
+			return () => {};
+		});
+		const response = await fetch(bot.base + "/api/chat/events?deltas", { signal: cancel.signal });
+		assert.equal(response.headers.get("content-encoding"), null);
+		const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+		let data = "";
+		while (!data.includes("Revised") || !data.endsWith("\n\n")) data += (await reader.read()).value;
+		const events = data.trim().split("\n\n").map((line) => JSON.parse(line.slice(6)));
+		assert.equal(events[0].type, "live");
+		assert.deepEqual(events.slice(2), [
+			{ type: "live", live: live("A") },
+			{ type: "partial", append: "BC" },
+			{ type: "live", live: live("Revised") },
+		]);
+	} finally {
+		cancel.abort();
+		await bot.close();
+	}
+});
+
 test("the event stream says when a task runs on the live screen, and a failed task stops counting", { timeout: 30_000 }, async () => {
 	const control = createScreenControl({ space: () => "mac" });
 	const bot = await open(SCRIPT, undefined, undefined, { control });
@@ -240,6 +269,14 @@ test("a sent message streams back as user and assistant items, then history page
 			"newest page, oldest first",
 		);
 		assert.equal(typeof page1.before, "string");
+		const grouped = await (await fetch(`${bot.base}/api/chat?limit=1&turns=2`)).json();
+		assert.deepEqual(grouped.items.map((item: ChatItem) => item.id), [reply, ...items(events2)].map((item) => item?.id));
+		const older = await (await fetch(`${bot.base}/api/chat?before=${grouped.before}&turns=1`)).json();
+		assert.deepEqual(older.items, [user]);
+		assert.equal(older.before, null);
+		const combined = await (await fetch(`${bot.base}/api/bots?topics`)).json();
+		assert.deepEqual(combined.topics, bot.bots.topics());
+		assert.equal(combined.bots.length, 1);
 		const page2 = await (await fetch(`${bot.base}/api/chat?limit=50&before=${page1.before}`)).json();
 		assert.deepEqual(
 			page2.items.map((item: ChatItem) => (item.kind === "user" || item.kind === "assistant" ? item.text : item.kind)),

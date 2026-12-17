@@ -86,15 +86,15 @@ export function createUpdates(deps: UpdatesDeps) {
 				errors.push(`Could not read the newest ${what}: ${error instanceof Error ? error.message : String(error)}`);
 				return undefined;
 			});
-		const [pi, sdk, cua, spaces] = await Promise.all([
+		const releases = Promise.all([
 			latest("Pi", () => deps.latestPackage(PI_PACKAGE)),
 			latest("cua SDK", () => deps.latestPackage(CUA_SDK_PACKAGE)),
 			latest("cua release", deps.latestCua),
-			deps.spaces().catch((error: unknown) => {
-				errors.push(`Could not list the Cua Spaces: ${error instanceof Error ? error.message : String(error)}`);
-				return [];
-			}),
 		]);
+		const spaces = await deps.spaces().catch((error: unknown) => {
+			errors.push(`Could not list the Cua Spaces: ${error instanceof Error ? error.message : String(error)}`);
+			return [];
+		});
 		const computers = spaces.filter(isComputer);
 		const here = await Promise.all(computers.map((space) => deps.isHere(space.id).catch(() => false)));
 		const hereSpace = computers.find((_, index) => here[index]);
@@ -109,7 +109,8 @@ export function createUpdates(deps: UpdatesDeps) {
 				if (version === undefined) throw new Error(`cua --version printed ${JSON.stringify(output.trim().slice(-200))}`);
 				return version;
 			});
-		const [hereCua, otherCua] = await Promise.all([
+		const [[pi, sdk, cua], hereCua, otherCua] = await Promise.all([
+			releases,
 			cuaVersion("here", deps.hereWindows).catch(() => undefined),
 			Promise.all(others.map((space) => cuaVersion(space, isWindows(space)).catch((error: unknown) => {
 				errors.push(`Could not read cua's version on ${space.name ?? space.id}: ${error instanceof Error ? error.message : String(error)}`);

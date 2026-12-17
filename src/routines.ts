@@ -424,11 +424,11 @@ async function viewFor(b: BoundRoutines, bot: RoutineBot, id: string, ctx: Conte
 export async function listRoutineViews(ctx: Context): Promise<RoutineView[]> {
 	const b = requireBound();
 	const now = b.now();
-	const views: RoutineView[] = [];
-	for (const bot of await b.bots.list(ctx)) {
-		for (const [id, item] of Object.entries(await snapshotItems(b, bot, ctx))) views.push(toView(bot, id, item, now));
-	}
-	return views.sort((x, y) => x.nextFire.localeCompare(y.nextFire));
+	const bots = await b.bots.list(ctx);
+	const views = await Promise.all(bots.map(async (bot) =>
+		Object.entries(await snapshotItems(b, bot, ctx)).map(([id, item]) => toView(bot, id, item, now)),
+	));
+	return views.flat().sort((x, y) => x.nextFire.localeCompare(y.nextFire));
 }
 
 // Sync one bot, assuming the queue is held. `saved` is what an edit just wrote; without it the file is

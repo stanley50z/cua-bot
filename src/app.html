@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>cua-bot</title>
+<link rel="preload" href="/marked.js" as="script">
+<link rel="preload" href="/purify.js" as="script">
+<link rel="preload" href="/api/bots?topics" as="fetch" crossorigin>
 <link rel="manifest" href="/manifest.webmanifest">
 <!--
  The cua-bot web portal (Workbench layout), served by src/web.ts at GET /. One self-contained document:
@@ -960,12 +963,13 @@ async function request(method, path, payload, signal) {
   return data;
 }
 
-const time = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-const timeSec = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format;
+const timeSec = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" }).format;
+const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "short" }).format;
 // The time under a message, with the full date on hover.
 function stamp(ms, className = "stamp") {
   const node = el("div", className, time(ms));
-  node.title = new Date(ms).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" });
+  node.title = fullDate(ms);
   return node;
 }
 function dayLabel(ms) {
@@ -1446,6 +1450,7 @@ function ownMessage(text, className, pics = []) {
     const row = el("div", "part pics");
     for (const src of pics) {
       const img = el("img");
+      img.loading = "lazy";
       img.src = src;
       img.alt = "Image you sent";
       row.append(viewable(img));
@@ -2415,6 +2420,44 @@ function showLive(playing) {
   captionScreen();
 }
 
+// Keep a partial header or frame between reads. A fragmented keyframe copies each byte once.
+async function* liveFrames(body) {
+  const header = new Uint8Array(5);
+  const reader = body.getReader();
+  let have = 0, frame = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    let at = 0;
+    while (at < value.length) {
+      if (!frame) {
+        const n = Math.min(5 - have, value.length - at);
+        header.set(value.subarray(at, at + n), have);
+        at += n;
+        have += n;
+        if (have < 5) continue;
+        have = 0;
+        const size = new DataView(header.buffer).getUint32(1);
+        if (size <= value.length - at) {
+          yield { keyframe: !!(header[0] & 1), data: value.subarray(at, at + size) };
+          at += size;
+          continue;
+        }
+        frame = new Uint8Array(size);
+      }
+      const n = Math.min(frame.length - have, value.length - at);
+      frame.set(value.subarray(at, at + n), have);
+      have += n;
+      at += n;
+      if (have === frame.length) {
+        yield { keyframe: !!(header[0] & 1), data: frame };
+        frame = null;
+        have = 0;
+      }
+    }
+  }
+}
+
 async function playLive() {
   if (typeof VideoDecoder === "undefined" || !watching() || liveScreen.abort) return;
   clearTimeout(liveScreen.retry);
@@ -2437,33 +2480,21 @@ async function playLive() {
   try {
     const response = await fetch("/api/computer/live", { signal: abort.signal, cache: "no-store" });
     if (!response.ok || !response.body) throw new Error("no live stream");
-    const reader = response.body.getReader();
-    let buffer = new Uint8Array(0);
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      const joined = new Uint8Array(buffer.length + value.length);
-      joined.set(buffer); joined.set(value, buffer.length);
-      buffer = joined;
-      while (buffer.length >= 5) {
-        const length = new DataView(buffer.buffer, buffer.byteOffset + 1, 4).getUint32(0);
-        if (buffer.length < 5 + length) break;
-        const keyframe = (buffer[0] & 1) === 1, data = buffer.subarray(5, 5 + length);
-        buffer = buffer.subarray(5 + length);
-        if (keyframe) {
-          const codec = avcCodec(data);
-          if (codec && codec !== configured) { decoder.configure({ codec, optimizeForLatency: true }); configured = codec; }
-        }
-        if (configured && decoder.state === "configured") {
-          decoder.decode(new EncodedVideoChunk({ type: keyframe ? "key" : "delta", timestamp: sequence++ * 1000, data }));
-        }
+    for await (const { keyframe, data } of liveFrames(response.body)) {
+      if (keyframe) {
+        const codec = avcCodec(data);
+        if (codec && codec !== configured) { decoder.configure({ codec, optimizeForLatency: true }); configured = codec; }
+      }
+      if (configured && decoder.state === "configured") {
+        decoder.decode(new EncodedVideoChunk({ type: keyframe ? "key" : "delta", timestamp: sequence++ * 1000, data }));
       }
     }
-  } catch {}
+  } catch { abort.abort(); }
   if (decoder.state !== "closed") decoder.close();
   if (liveScreen.abort === abort) liveScreen.abort = null;
   showLive(false);
   if (watching()) {
+    if (abort.signal.reason === "moved") return playLive();
     liveScreen.retry = setTimeout(playLive, liveScreen.delay);
     liveScreen.delay = Math.min(liveScreen.delay * 2, 30000);
   }
@@ -2498,12 +2529,17 @@ function openScreenView() {
   if ($("screen-view").open) return;
   $("stage").append($("live-screen"));
   $("screen-view").showModal();
+  openInput();
 }
 
 // Takes control or hands it back. Keys still held go up first, while the Space still takes the owner's input.
 async function setControl(owner) {
   $("view-control").disabled = true;
-  if (!owner) { releaseKeys(); await view.sending; }
+  if (!owner) {
+    releaseKeys();
+    await view.sending;
+    await inputChannel?.drained;
+  }
   try { applyControl((await request("POST", "/api/computer/control", { owner })).owner); }
   catch (error) { showChatError((owner ? "Could not take control: " : "Could not give the computer back: ") + error.message); }
   finally { $("view-control").disabled = false; }
@@ -2518,14 +2554,44 @@ function applyControl(owner) {
   renderLive();
 }
 
-// One request at a time keeps the events in order; whatever queues meanwhile goes in the next one.
-// `view.sending` is the drain in progress, so handing control back can wait for it.
+// Open alongside the control request. An unavailable upgrade leaves the ordered POST path in use.
+let inputChannel;
+function openInput() {
+  const url = new URL("/api/computer/input", location.href);
+  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  let socket;
+  try { socket = new WebSocket(url); } catch { return; }
+  const channel = inputChannel = { socket, pending: 0 };
+  socket.onmessage = ({ data }) => {
+    if (--channel.pending === 0) channel.resolve();
+    if (data !== "204" && view.owner) showChatError("The computer rejected input (" + data + ").");
+  };
+  socket.onclose = () => {
+    if (inputChannel === channel) inputChannel = null;
+    if (channel.pending) {
+      channel.resolve();
+      showChatError("The input connection closed. Some input may not have reached the computer.");
+    }
+  };
+}
+
+// A batch on the socket can follow the previous one without waiting for its reply.
+function sendOnSocket(events) {
+  const channel = inputChannel;
+  if (!channel || channel.socket.readyState !== WebSocket.OPEN) return false;
+  if (channel.pending++ === 0) channel.drained = new Promise(resolve => { channel.resolve = resolve; });
+  channel.socket.send(JSON.stringify({ events }));
+  return true;
+}
+
+// Finish any earlier HTTP batch before switching transports, including during a continuous drag.
 function sendInput(event) {
-  if (!view.owner) return;
+  if (!view.owner || (!view.sending && sendOnSocket([event]))) return;
   view.queue.push(event);
   view.sending ??= (async () => {
     while (view.queue.length > 0) {
       const events = view.queue.splice(0);
+      if (sendOnSocket(events)) continue;
       await fetch("/api/computer/input", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ events }) }).catch(() => {});
     }
     view.sending = null;
@@ -2571,9 +2637,11 @@ $("screen-view").addEventListener("pointerdown", (event) => { pressedPadding = i
 $("screen-view").addEventListener("click", (event) => { if (pressedPadding && isPadding(event.target)) $("screen-view").close(); });
 // Escape belongs to the Space while the owner drives; the keydown handler below stops it closing the view.
 $("screen-view").addEventListener("cancel", (event) => { if (view.owner) event.preventDefault(); });
-$("screen-view").addEventListener("close", () => {
-  if (view.owner) setControl(false);
+$("screen-view").addEventListener("close", async () => {
+  const channel = inputChannel;
   $("screen").prepend($("live-screen"));
+  if (view.owner) await setControl(false);
+  channel?.socket.close();
 });
 
 const keys = $("view-keys");
@@ -2661,15 +2729,30 @@ liveCanvas.addEventListener("wheel", (event) => {
 /* ---------- chat I/O ---------- */
 function showChatError(message) { $("chat-error").textContent = message; $("chat-error").hidden = !message; }
 
-// Loads the open chat's newest messages: the bot's, or a topic's thread with the main-chat messages put in it.
+// Let the host read across pages of hidden activity using this browser's display choices.
+function historyUrl(query, turns) {
+  const flags = ["tools", "botTalk", "routineRuns"].filter(key => settings[key]).map(key => "&" + key).join("");
+  return "/api/chat?limit=60&" + query + "&turns=" + turns + flags;
+}
+
+// History and the event stream load together. Keep messages and newer live updates that arrived during the read.
+let historyLoad;
 async function loadHistory() {
   const query = chatQuery();
-  const data = await request("GET", "/api/chat?limit=60&" + query);
-  if (query !== chatQuery()) return; // the owner switched chats while this loaded
-  state.items = []; state.ids = new Set();
+  historyLoad?.abort();
+  const load = historyLoad = new AbortController();
+  const live = state.live;
+  const last = state.items.at(-1)?.id;
+  const data = await request("GET", historyUrl(query, OPEN_TURNS), undefined, load.signal);
+  if (load.signal.aborted) return;
+  // On reconnect the new page may start after a gap. Keep only events received during this read.
+  if (last !== undefined) {
+    state.items = state.items.filter(item => item.id > last);
+    state.ids = new Set(state.items.map(item => item.id));
+  }
   addItems(data.items);
   state.before = data.before;
-  state.live = data.live;
+  if (state.live === live) state.live = data.live;
   state.topicMessages = data.messages ?? [];
   if (!(await fetchUntilShown(query, OPEN_TURNS))) return;
   markSeen();
@@ -2690,7 +2773,12 @@ async function loadTopicMessages() {
 async function loadEarlier() {
   const box = $("msgs");
   const fromBottom = box.scrollHeight - box.scrollTop;
-  if (!(await fetchUntilShown(chatQuery(), shownTurns() + 1))) return;
+  try {
+    if (!(await fetchUntilShown(chatQuery(), shownTurns() + 1))) return;
+  } catch (error) {
+    if (error.name !== "AbortError") showChatError("Could not load earlier messages: " + error.message);
+    return;
+  }
   renderChat();
   box.scrollTop = box.scrollHeight - fromBottom;
 }
@@ -2702,9 +2790,11 @@ const OPEN_TURNS = 3;
 // can be all routine runs and tool-only replies, which show nothing with those settings off. Returns false if the
 // owner switched chats meanwhile, so the caller drops what it was about to draw.
 async function fetchUntilShown(query, turns) {
+  const signal = historyLoad.signal;
   while (state.before && shownTurns() < turns) {
-    const data = await request("GET", "/api/chat?limit=60&" + query + "&before=" + encodeURIComponent(state.before));
-    if (query !== chatQuery()) return false;
+    const url = historyUrl(query, turns - shownTurns()) + "&before=" + encodeURIComponent(state.before);
+    const data = await request("GET", url, undefined, signal);
+    if (signal.aborted || query !== chatQuery()) return false;
     addItems(data.items);
     state.before = data.before;
   }
@@ -2731,7 +2821,7 @@ function applyTopics(topics) {
 let source = null;
 function connect() {
   source?.close();
-  source = new EventSource("/api/chat/events?" + chatQuery());
+  source = new EventSource("/api/chat/events?deltas&" + chatQuery());
   let failed = false;
   source.onopen = () => { if (failed) { failed = false; showChatError(""); loadHistory().catch(() => {}); loadApprovals(); loadBots(); } };
   source.onerror = () => { failed = true; showChatError("Lost the connection to cua-bot. Reconnecting…"); };
@@ -2739,20 +2829,32 @@ function connect() {
     const data = JSON.parse(event.data);
     if (data.type === "items") { addItems(data.items); renderChat(); }
     else if (data.type === "live") { state.live = data.live; renderLive(); renderChat(); }
+    else if (data.type === "partial") {
+      state.live.partial += data.append;
+      const current = $("msgs").querySelector('.bubble[data-key="live"]');
+      if (!current) { renderLive(); renderChat(); return; }
+      // Reparse just the unfinished Markdown, leaving older messages and approval editors in place.
+      const box = $("msgs"), pinned = chatAtEnd(), selection = keepSelection(box);
+      current.replaceWith(bubble("live", state.live.partial));
+      if (selection?.key === "live") restoreSelection(box, selection);
+      if (pinned) box.scrollTop = box.scrollHeight;
+    }
     else if (data.type === "computer") { state.computer = data.computer; renderComputer(); }
     else if (data.type === "approvals") { state.approvals = data.approvals; renderChat(); renderTopics(); }
     else if (data.type === "bots") { state.bots = data.bots; renderBots(); refreshBotTags(); }
     else if (data.type === "topics") applyTopics(data.topics);
     else if (data.type === "control") {
       // A task or the owner moved the live screen to another Space, so the pane's heading names that one.
-      if (view.space !== undefined && data.space !== view.space) loadComputer(state.bot);
+      const moved = view.space !== undefined && data.space !== view.space;
+      if (moved) loadComputer(state.bot);
       view.space = data.space;
       if (!view.spaces.some((space) => space.id === view.space)) loadSpaces();
       renderSpacePick();
       view.driving = data.driving;
       const here = data.here === true;
-      if (here !== view.here) {
+      if (here !== view.here || moved) {
         view.here = here;
+        if (moved) liveScreen.abort?.abort("moved");
         // On the computer it shows, the expanded view closes, which hands control back.
         if (here) $("screen-view").close();
         captionScreen();
@@ -2766,9 +2868,9 @@ function connect() {
 /* ---------- bots ---------- */
 async function loadBots() {
   try {
-    const [bots, topics] = await Promise.all([request("GET", "/api/bots"), request("GET", "/api/topics")]);
-    state.bots = bots.bots;
-    state.topics = topics.topics;
+    const data = await request("GET", "/api/bots?topics");
+    state.bots = data.bots;
+    state.topics = data.topics;
     renderBots();
   } catch (error) { showChatError("Could not load your bots: " + error.message); }
 }
@@ -2915,7 +3017,7 @@ async function selectBot(id, push = false, topic = null) {
   renderComputer();
   connect();
   if (newPane) loadComputer(id);
-  await loadHistory().catch((error) => showChatError("Could not load the conversation: " + error.message));
+  await loadHistory().catch((error) => { if (error.name !== "AbortError") showChatError("Could not load the conversation: " + error.message); });
   if (place.view === "chat") focusChat();
 }
 
@@ -4263,12 +4365,15 @@ if (phone.matches && location.hash === "") start.pane = "list";
 memoryView.tag = start.tag;
 showView(start.view, start.tab, start.pane);
 voiceSetting();
-loadBots().then(() => { selectBot(start.bot ?? mainId(), false, start.topic); loadView(); });
+loadBots().then(() => {
+  selectBot(start.bot ?? mainId(), false, start.topic);
+  if (place.view === "routines") renderRoutines();
+});
+loadView();
 loadApprovals();
 showNotifyState();
 if (pushSupported && Notification.permission === "granted") turnOnPush();
 setInterval(() => { if (!$("view-routines").hidden) loadRoutines(); }, 30000);
-if (start.view === "chat") focusChat();
 </script>
 </body>
 </html>

@@ -324,6 +324,11 @@ export function createApprovals(options: {
 			process.env[AUTO_LABELS] = value;
 		},
 
+		/** History paging needs only card locations. Skip the email lookups and expiry writes of list(). */
+		async callIds(conversation: number, main: number) {
+			return new Set((await load()).filter((a) => (a.conversationId ?? main) === conversation).map((a) => a.callId));
+		},
+
 		/** Every request, newest last. Waiting ones older than 7 days read as expired. */
 		async list(): Promise<ApprovalView[]> {
 			const all = await load();

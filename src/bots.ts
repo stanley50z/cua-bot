@@ -133,7 +133,8 @@ const entryOf = (id: number, record: BotRecord, main: boolean): BotEntry => {
 		name: record.name,
 		createdAt: record.createdAt,
 		main,
-		avatar: record.avatar ?? fallback,
+		// A response can outlive the transaction that supplied this nested record.
+		avatar: record.avatar ? { ...record.avatar } : fallback,
 		defaultAvatar: fallback,
 		...(record.pinnedAt === undefined ? {} : { pinnedAt: record.pinnedAt }),
 		...(record.model === undefined ? {} : { model: record.model }),
@@ -602,6 +603,7 @@ export async function createBots(deps: {
 		const stop = chat.subscribe(
 			(event) => {
 				const view = views.get(bot.id) ?? { busy: false };
+				if (event.type === "live" && view.busy === event.live.busy) return;
 				if (event.type === "live") view.busy = event.live.busy;
 				if (event.type === "items") {
 					applyPreviews(view, event.items);
@@ -702,6 +704,7 @@ export async function createBots(deps: {
 				const stop = chat.subscribe(
 					(event) => {
 						const view = threads.get(topic.id) ?? { busy: false, replies: 0 };
+						if (event.type === "live" && view.busy === event.live.busy) return;
 						if (event.type === "live") view.busy = event.live.busy;
 						if (event.type === "items") {
 							applyThread(view, event.items);
@@ -811,8 +814,7 @@ export async function createBots(deps: {
 		/** The bot's chat; the main bot's when `id` is undefined. Undefined for an unknown bot. */
 		async chat(id?: number): Promise<Chat | undefined> {
 			await pending;
-			const conversation = await lookup.conversation(id, context);
-			return conversation === undefined ? undefined : chats.get(Number(conversation.id))?.chat;
+			return chats.get(id ?? Number(root.id))?.chat;
 		},
 		async create(input: BotInput): Promise<Bot> {
 			const bot = await createBot((run) => harness.commit(run, context), dir, input, deps.agent(), Date.now());
@@ -974,6 +976,8 @@ export async function createBots(deps: {
 			files.close();
 			await watch?.stop();
 			await topicWatch?.stop();
+			// Finish any file reload already in flight before the caller closes storage.
+			await Promise.all([pending, topicsPending]);
 			for (const entry of [...chats.values(), ...topicChats.values()]) {
 				entry.stop();
 				await entry.chat.close();

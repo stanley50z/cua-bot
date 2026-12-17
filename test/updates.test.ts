@@ -59,6 +59,19 @@ test("isNewer compares major.minor.patch and ignores prerelease tags", () => {
 	assert.equal(isNewer("0.38.1-nightly.2026", "0.38.1"), false);
 });
 
+test("a slow release lookup doesn't delay installed version checks", async () => {
+	const release = Promise.withResolvers<string>();
+	const { deps } = fakeDeps({
+		latestCua: () => release.promise,
+		run: async (where) => {
+			if (where !== "here") release.resolve("0.28.1");
+			return "cua 0.27.0";
+		},
+	});
+	const { rows } = await createUpdates(deps).check();
+	assert.equal(rows.at(-1)?.latest, "0.28.1");
+});
+
 test("a check lists cua-bot's packages and cua on each computer with a Space, but not sandboxes", async () => {
 	const { deps } = fakeDeps();
 	const { rows, errors } = await createUpdates(deps).check();

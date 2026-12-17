@@ -166,8 +166,14 @@ export function createComputerExtension(into: Pick<Registry, "install">, images?
 	return computerExtension;
 }
 
+// The picker, pane label and video stream often open together. Share only the lookup in progress.
+let listing: Promise<SpaceEntry[]> | undefined;
+export function listSpaces() {
+	return listing ??= readSpaces().finally(() => { listing = undefined; });
+}
+
 /** Every Space Cua lists, read fresh; ~/.cua/spaces.json when Cua can't answer. */
-export async function listSpaces(): Promise<SpaceEntry[]> {
+async function readSpaces(): Promise<SpaceEntry[]> {
 	try {
 		return (await spaces().list()).map((space) => ({
 			id: space.id,

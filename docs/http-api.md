@@ -12,6 +12,8 @@ Every route answers 403 when the `Host` header isn't `127.0.0.1`, `localhost`, `
 | --- | --- |
 | `POST /say` | Plain text in, plain text out, on the main bot. Waits for the reply. |
 
+The server negotiates gzip or Brotli for text and JSON. The portal revalidates the page with an ETag and uses content hashes to cache its scripts. Proxies should pass chat events and video through without buffering.
+
 ## Voice to text
 
 | Route | Does |
@@ -38,6 +40,10 @@ Every `/api/chat*` route takes `?bot=<id>`, or a `bot` field in the POST body. W
 | `GET /api/chat/events` | Server-sent events: the live reply, running tools, new messages, the bot list and the topic list whenever they change, the computer pane of the bot and its topics, and a `control` event (`space`, the id of the Space on the live screen; `owner`; `driving`; `here`, true when that Space is the desktop of the computer the page's browser runs on) when the screen moves to another Space, control of it changes, or a bot's computer task starts or ends there. |
 | `GET /api/chat/computer` | The computer pane: Space name, newest screenshot, steps of the latest computer-use run ([src/computer-view.ts](../src/computer-view.ts)). |
 
+The portal uses `GET /api/chat?turns=3` to read enough pages for three visible turns in one request. The optional flags `tools`, `botTalk` and `routineRuns` tell the server what the browser displays. The response keeps hidden items and includes a `before` cursor for the next page. Without `turns`, the server returns a single page.
+
+`GET /api/chat/events?deltas` starts each connection with a full `live` event. When only the end of the reply grows, the server sends `{"type":"partial","append":"…"}`. Append the text to `live.partial` until the next full snapshot replaces it.
+
 `images` are the owner's pasted images as `[{"data": <base64>, "mimeType"}]`. pi-durable's Photon processor fits them to the model's limits.
 
 ## Bots
@@ -46,7 +52,7 @@ Code: [src/bots.ts](../src/bots.ts).
 
 | Route | Does |
 | --- | --- |
-| `GET /api/bots` | Lists every bot. |
+| `GET /api/bots` | Lists every bot. Add `?topics` to include the topic list. |
 | `POST /api/bots` | `{name, instructions, avatar, model, thinkingLevel}` adds one. `instructions` becomes its agent file; without `avatar`, `model` or `thinkingLevel` it gets the default. `model` is `provider/model` and needs a key or sign-in. |
 | `PUT /api/bots/<id>` | Edits one. An edit without `avatar`, `model` or `thinkingLevel` keeps it; `null` goes back to the default. |
 | `DELETE /api/bots/<id>` | Stops a bot and removes it. Its transcript stays in the database. |
@@ -91,6 +97,7 @@ Each answers with `{topic}`. A listed topic carries its `id`, `bot`, `name`, `by
 | `GET /api/computer/spaces` | `{"spaces": [{"id", "name"?}], "shown"}`: every Cua Space and the id of the one on the live screen. |
 | `POST /api/computer/space` | `{"space": id}` puts that listed Space on the live screen and hands back the owner's control of the old one. A bot's next `computer_use` task switches it again. |
 | `POST /api/computer/input` | `{"events"}` performs the owner's mouse and keyboard on the Space over the live stream's media session, in cua-spacesd's `interactive_input` format. Only while the owner has control. |
+| `WebSocket /api/computer/input` | Takes the same JSON batches in order and replies to each with its status code as text. The portal uses POST if the proxy doesn't support WebSocket upgrades. |
 
 ## Approvals
 

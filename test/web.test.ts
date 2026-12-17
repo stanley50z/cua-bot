@@ -2,6 +2,8 @@
 // original POST /say. Exercised over real HTTP against createBotServer with a faux model.
 // Run from the repo root:  node --test test/web.test.ts
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import WebSocket from "ws";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request, type Server } from "node:http";
@@ -164,16 +166,66 @@ test("GET / serves the web portal with chat, computer pane, and routines", { tim
 	}
 });
 
+test("portal assets revalidate across encodings and dynamic text stays private", async () => {
+	const session = await open();
+	try {
+		const get = (encoding: string) => fetch(session.base, { headers: { "accept-encoding": encoding } });
+		const plain = await get("identity");
+		assert.equal(plain.headers.get("content-encoding"), null);
+		const html = await plain.text();
+		for (const encoding of ["br", "gzip"]) {
+			const compressed = await get(encoding);
+			assert.equal(compressed.headers.get("content-encoding"), encoding);
+			assert.equal(compressed.headers.get("vary"), "Accept-Encoding");
+			assert.ok(Number(compressed.headers.get("content-length")) < Buffer.byteLength(html));
+			assert.equal(await compressed.text(), html);
+		}
+		const cached = await fetch(session.base, { headers: { "if-none-match": plain.headers.get("etag")! } });
+		assert.equal(cached.status, 304);
+		assert.equal(await cached.text(), "");
+		const unchanged = await get("gzip;q=0, br;q=0");
+		assert.equal(unchanged.headers.get("content-encoding"), null);
+		assert.equal(await unchanged.text(), html);
+		const body = "echo test".repeat(500);
+		const echo = await fetch(session.base + "/say", { method: "POST", body, headers: { "accept-encoding": "gzip" } });
+		assert.equal(echo.headers.get("content-encoding"), "gzip");
+		assert.equal(echo.headers.get("cache-control"), "no-store");
+		assert.equal(await echo.text(), "echo: " + body);
+	} finally {
+		await close(session);
+	}
+});
+
+test("the portal decodes video across split headers, fragmented frames and adjacent frames", async () => {
+	const page = await readFile(new URL("../src/app.html", import.meta.url), "utf8");
+	const source = page.slice(page.indexOf("async function* liveFrames("), page.indexOf("async function playLive("));
+	const frames: (stream: ReadableStream<Uint8Array>) => AsyncIterable<{ keyframe: boolean; data: Uint8Array }> =
+		runInNewContext(source + "\nliveFrames");
+	const wire = Uint8Array.of(1, 0, 0, 0, 3, 5, 6, 7, 0, 0, 0, 0, 2, 8, 9);
+	for (let size = 1; size <= wire.length; size++) {
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				for (let at = 0; at < wire.length; at += size) controller.enqueue(wire.subarray(at, at + size));
+				controller.close();
+			},
+		});
+		const decoded = [];
+		for await (const frame of frames(stream)) decoded.push([frame.keyframe, [...frame.data]]);
+		assert.deepEqual(decoded, [[true, [5, 6, 7]], [false, [8, 9]]]);
+	}
+});
+
 test("the page's markdown libraries are served as browser scripts", { timeout: 20_000 }, async () => {
 	const session = await open();
 	try {
 		const html = await (await fetch(`${session.base}/`)).text();
 		const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map((match) => match[1]);
-		assert.deepEqual(scripts, ["/marked.js", "/purify.js"]);
+		assert.deepEqual(scripts.map((path) => path.split("?")[0]), ["/marked.js", "/purify.js"]);
 		assert.doesNotMatch(html, /^\s*(?:function|const|let|var|class)\s+(?:marked|DOMPurify)\b/m, "a page global of the same name would replace the library");
 		const responses = await Promise.all(scripts.map((path) => fetch(`${session.base}${path}`)));
 		for (const response of responses) {
 			assert.equal(response.status, 200);
+			assert.match(response.headers.get("cache-control") ?? "", /immutable/);
 			assert.match(response.headers.get("content-type") ?? "", /javascript/);
 		}
 		const browser: { marked?: { parse: (text: string, options: object) => string } } = {};
@@ -420,11 +472,32 @@ test("the owner takes control, drives the Mac through the live session, and hand
 		void control.botTurn("mac").then(() => (botResumed = true));
 		assert.equal(await post("/api/computer/input", { events: click }), 204);
 		assert.deepEqual(sent, [click]);
+		const url = base.replace("http:", "ws:") + "/api/computer/input";
+		const foreign = new WebSocket(url, { origin: "https://unrelated.example" });
+		const [refused] = await once(foreign, "error");
+		assert.match(refused.message, /403/);
+		const socket = new WebSocket(url, { origin: base });
+		try {
+			await once(socket, "open");
+			const replies: string[] = [];
+			socket.on("message", (status) => replies.push(status.toString()));
+			for (const event of click) socket.send(JSON.stringify({ events: [event] }));
+			socket.send("broken");
+			socket.send(JSON.stringify({ events: [{ kind: "bad" }] }));
+			await eventually(async () => replies.length === 4);
+			assert.deepEqual(replies, ["204", "204", "400", "400"]);
+			assert.deepEqual(sent.slice(1), click.map((event) => [event]));
+			assert.equal(botResumed, false);
+			assert.equal(await post("/api/computer/control", { owner: false }), 200);
+			socket.send(JSON.stringify({ events: click }));
+			await once(socket, "message");
+			assert.equal(replies.at(-1), "409");
+			assert.equal(sent.length, 3);
+		} finally {
+			socket.close();
+		}
 		assert.equal(await post("/api/computer/input", { events: [{ kind: "launch", app: "Terminal" }] }), 400);
 		assert.equal(await post("/api/computer/control", { owner: "yes" }), 400);
-		assert.equal(botResumed, false);
-
-		assert.equal(await post("/api/computer/control", { owner: false }), 200);
 		await new Promise((resolve) => setImmediate(resolve));
 		assert.equal(botResumed, true);
 

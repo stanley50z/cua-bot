@@ -6,13 +6,16 @@
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, extname, join } from "node:path";
+import { brotliCompress, constants, gzip } from "node:zlib";
+import Negotiator from "negotiator";
+import { WebSocketServer } from "ws";
 import type { Context } from "@earendil-works/chord/context";
 import type { Cursor } from "@earendil-works/pi-durable";
 import { DEFAULT_IMAGE_LIMITS, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { ApprovalError, type Approvals, type EmailEdit } from "./approvals.ts";
 import type { Autostart } from "./autostart.ts";
 import { BotError, type BotInput, type Bots, DEFAULT_SENT_DIR } from "./bots.ts";
-import { type Chat, type ChatImage, SENT_IMAGE_TYPES, type WhenBusy } from "./chat.ts";
+import { type Chat, type ChatImage, type ChatItem, SENT_IMAGE_TYPES, type WhenBusy } from "./chat.ts";
 import type { Connections } from "./connections.ts";
 import { type Memory, MemoryError, type TagView } from "./memory.ts";
 import { DATA_DIR } from "./log.ts";
@@ -34,7 +37,7 @@ import {
 	runRoutineNow,
 	updateRoutine,
 } from "./routines.ts";
-import { LIBRARIES, MANIFEST, PAGE, SERVICE_WORKER } from "./web-page.ts";
+import { assets } from "./web-page.ts";
 import type { createVoice } from "./voice.ts";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -64,8 +67,34 @@ function statusFor(error: unknown): number {
 	return 500;
 }
 
+// Only negotiate complete responses. Live video and chat events must reach the browser without buffering.
+function encoding(req: IncomingMessage) {
+	const chosen = new Negotiator(req).encoding(["br", "gzip", "identity"]);
+	return chosen === "br" || chosen === "gzip" ? chosen : "identity";
+}
+
+// Compress changing data off the event loop. Small replies often cost more with the encoding header.
+function sendText(res: ServerResponse, status: number, type: string, text: string) {
+	const body = Buffer.from(text);
+	res.setHeader("content-type", type + "; charset=utf-8");
+	res.setHeader("vary", "Accept-Encoding");
+	res.setHeader("cache-control", "no-store");
+	res.statusCode = status;
+	const format = encoding(res.req);
+	const header = "Content-Encoding: " + format + "\r\n";
+	if (format === "identity" || body.length <= header.length) return void res.end(body);
+	const finish = (error: Error | null, compressed: Buffer) => {
+		if (res.destroyed) return;
+		if (error || compressed.length + header.length >= body.length) return void res.end(body);
+		res.setHeader("content-encoding", format);
+		res.end(compressed);
+	};
+	if (format === "gzip") gzip(body, finish);
+	else brotliCompress(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }, finish);
+}
+
 function sendJson(res: ServerResponse, status: number, value: unknown): void {
-	res.writeHead(status, { "content-type": "application/json; charset=utf-8" }).end(JSON.stringify(value));
+	sendText(res, status, "application/json", JSON.stringify(value));
 }
 
 function sendError(res: ServerResponse, error: unknown): void {
@@ -239,8 +268,8 @@ export function fromThisComputer(remoteAddress: string | undefined, forwardedFor
 // client's browser runs on; right away and on every change), until the socket closes.
 // One chat's live state for the web portal: a bot's chat or one of its topics' (`chat`), with `bot`'s computer pane from
 // its chat and all its topics, the topic list, the bot list, approvals, and who controls the screen.
-function streamChat(req: IncomingMessage, res: ServerResponse, chat: Chat, bot: number, bots: Bots, deps: BotServerDeps): void {
-	res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+function streamChat(req: IncomingMessage, res: ServerResponse, chat: Chat, bot: number, bots: Bots, deps: BotServerDeps, deltas: boolean): void {
+	res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store, no-transform", "x-accel-buffering": "no", connection: "keep-alive" });
 	const send = (event: unknown) => res.write(`data: ${JSON.stringify(event)}\n\n`);
 	send({ type: "live", live: chat.live });
 	send({ type: "topics", topics: bots.topics() });
@@ -258,7 +287,16 @@ function streamChat(req: IncomingMessage, res: ServerResponse, chat: Chat, bot: 
 		if (change === changes && !res.destroyed) send({ type: "control", space, owner: control.owner, driving: control.driving, here });
 	};
 	void sendControl();
-	const unsubscribe = chat.subscribe(send, { computer: false });
+	// EventSource preserves order. Each reconnect starts with a full snapshot, as does any replacement.
+	let previous = chat.live;
+	const unsubscribe = chat.subscribe((event) => {
+		if (!deltas || event.type !== "live") return send(event);
+		const { partial, ...rest } = event.live;
+		const { partial: prefix, ...prior } = previous;
+		previous = event.live;
+		if (!partial.startsWith(prefix) || JSON.stringify(rest) !== JSON.stringify(prior)) return send(event);
+		if (partial !== prefix) send({ type: "partial", append: partial.slice(prefix.length) });
+	}, { computer: false });
 	const unwatchComputer = bots.computerFeed(bot, (computer) => send({ type: "computer", computer }));
 	const unwatch = deps.approvals?.subscribe((list) => send({ type: "approvals", approvals: list }));
 	const unwatchBots = bots.subscribe((list) => send({ type: "bots", bots: list }));
@@ -280,7 +318,8 @@ function streamChat(req: IncomingMessage, res: ServerResponse, chat: Chat, bot: 
 // then the Annex-B bytes. The response ends when the stream does, and the page reconnects. Once no pane
 // watches, nobody can see the screen to drive it, so control goes back to the bots.
 function streamLive(res: ServerResponse, live: LiveScreen, control: ScreenControl | undefined, log: BotServerDeps["log"]): void {
-	res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" });
+	res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store, no-transform", "x-accel-buffering": "no" });
+	res.flushHeaders();
 	const unsubscribe = live.subscribe(
 		(frame) => {
 			const head = Buffer.alloc(5);
@@ -331,9 +370,7 @@ async function routeControl(req: IncomingMessage, res: ServerResponse, deps: Bot
 		return sendJson(res, 200, { owner });
 	}
 	if (url.pathname === "/api/computer/input") {
-		const events = inputEvents(await readJson(req));
-		if (!control.owner) throw new HttpError(409, "take control of the computer first");
-		if (!live.input(events)) throw new HttpError(503, "the live screen is not connected yet");
+		drive(live, control, await readJson(req));
 		res.writeHead(204).end();
 		return;
 	}
@@ -341,6 +378,34 @@ async function routeControl(req: IncomingMessage, res: ServerResponse, deps: Bot
 }
 
 const INPUT_KINDS = new Set(["text_commit", "key", "pointer", "scroll"]);
+
+// Check ownership on every batch, even on a socket opened before control changed.
+function drive(live: LiveScreen, control: ScreenControl, body: unknown) {
+	const events = inputEvents(body);
+	if (!control.owner) throw new HttpError(409, "take control of the computer first");
+	if (!live.input(events)) throw new HttpError(503, "the live screen is not connected yet");
+}
+
+// The ordered input channel is independent of the video download. Acknowledgements let the page drain
+// outstanding key releases before handing control back, without waiting between keystrokes.
+function attachInput(server: Server, live: LiveScreen, control: ScreenControl, hosts: ReadonlySet<string>, log: BotServerDeps["log"]) {
+	const inputs = new WebSocketServer({ noServer: true, maxPayload: MAX_BODY_BYTES });
+	server.on("upgrade", (req, socket, head) => {
+		if (!isOwnRequest(req, hosts)) return void socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+		if (req.url !== "/api/computer/input") return void socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
+		inputs.handleUpgrade(req, socket, head, (client) => {
+			client.on("error", (error) => log?.("screen input:", error.message));
+			client.on("message", (data) => {
+				try {
+					drive(live, control, JSON.parse(data.toString()));
+					client.send("204");
+				} catch (error) {
+					client.send(String(error instanceof SyntaxError ? 400 : statusFor(error)));
+				}
+			});
+		});
+	});
+}
 
 // POST /api/computer/input's body. cua-spacesd checks each event's fields; this keeps out anything but events.
 function inputEvents(body: unknown): InputEvent[] {
@@ -383,7 +448,9 @@ async function checkedBotInput(req: IncomingMessage, deps: BotServerDeps): Promi
 async function routeBots(req: IncomingMessage, res: ServerResponse, deps: BotServerDeps, url: URL, method: string) {
 	const bots = deps.bots;
 	if (bots === undefined) throw new HttpError(404, "not found");
-	if (method === "GET" && url.pathname === "/api/bots") return sendJson(res, 200, { bots: bots.list() });
+	if (method === "GET" && url.pathname === "/api/bots") {
+		return sendJson(res, 200, { bots: bots.list(), ...(url.searchParams.has("topics") ? { topics: bots.topics() } : {}) });
+	}
 	if (method === "POST" && url.pathname === "/api/bots") {
 		const bot = await bots.create(await checkedBotInput(req, deps));
 		deps.log?.(`owner (web): created bot ${bot.name} (${bot.id})`);
@@ -504,7 +571,7 @@ function isOwnRequest(req: IncomingMessage, allowedHosts: ReadonlySet<string>): 
 /** Build the bot's HTTP server. The caller listens on 127.0.0.1 and owns shutdown. */
 export function createBotServer(deps: BotServerDeps): Server {
 	const allowedHosts = new Set(deps.allowedHosts?.map((name) => name.toLowerCase()));
-	return createServer(async (req, res) => {
+	const server = createServer(async (req, res) => {
 		try {
 			if (!isOwnRequest(req, allowedHosts)) throw new HttpError(403, "cross-site request refused");
 			await route(req, res, deps);
@@ -512,27 +579,26 @@ export function createBotServer(deps: BotServerDeps): Server {
 			sendError(res, error);
 		}
 	});
+	if (deps.live && deps.control) attachInput(server, deps.live, deps.control, allowedHosts, deps.log);
+	return server;
 }
 
 async function route(req: IncomingMessage, res: ServerResponse, deps: BotServerDeps): Promise<void> {
 	const url = new URL(req.url ?? "/", "http://127.0.0.1");
 	const method = req.method ?? "GET";
 
-	if (method === "GET" && url.pathname === "/") {
-		res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(PAGE);
-		return;
-	}
-	if (method === "GET" && url.pathname === "/sw.js") {
-		res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" }).end(SERVICE_WORKER);
-		return;
-	}
-	if (method === "GET" && url.pathname === "/manifest.webmanifest") {
-		res.writeHead(200, { "content-type": "application/manifest+json; charset=utf-8", "cache-control": "no-cache" }).end(MANIFEST);
-		return;
-	}
-	const library = LIBRARIES.get(url.pathname);
-	if (method === "GET" && library !== undefined) {
-		res.writeHead(200, { "content-type": "text/javascript; charset=utf-8" }).end(library);
+	const asset = assets.get(url.pathname);
+	if (method === "GET" && asset) {
+		const versioned = url.searchParams.get("v") === asset.hash;
+		res.setHeader("cache-control", versioned ? "max-age=31536000, immutable" : "no-cache");
+		res.setHeader("etag", asset.etag);
+		res.setHeader("vary", "Accept-Encoding");
+		const tags = req.headers["if-none-match"]?.split(",").map((tag) => tag.trim().replace(/^W\//, ""));
+		if (tags?.includes("*") || tags?.includes(`"${asset.hash}"`)) return void res.writeHead(304).end();
+		const format = encoding(req);
+		if (format !== "identity") res.setHeader("content-encoding", format);
+		res.setHeader("content-type", asset.type);
+		res.end(asset[format]);
 		return;
 	}
 	if (method === "POST" && url.pathname === "/say") {
@@ -541,7 +607,7 @@ async function route(req: IncomingMessage, res: ServerResponse, deps: BotServerD
 		try {
 			const answer = await deps.say(body);
 			deps.log?.("bot:", answer);
-			res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end(answer);
+			sendText(res, 200, "text/plain", answer);
 		} catch (error) {
 			deps.log?.("say failed:", String(error));
 			res.writeHead(500).end(String(error));
@@ -711,8 +777,8 @@ async function routeMemory(req: IncomingMessage, res: ServerResponse, deps: BotS
 	const tagPath = url.pathname.startsWith("/api/memory/tags/") ? decodeURIComponent(url.pathname.slice("/api/memory/tags/".length)) : undefined;
 	try {
 		if (method === "GET" && url.pathname === "/api/memory") {
-			const { profile, log } = await memory.all();
-			sendJson(res, 200, { profile, log: log.toReversed(), dir: memory.dir, tags: await tagViews() });
+			const [{ profile, log }, tags] = await Promise.all([memory.all(), tagViews()]);
+			sendJson(res, 200, { profile, log: log.toReversed(), dir: memory.dir, tags });
 			return;
 		}
 		if (method === "POST" && url.pathname === "/api/memory") {
@@ -778,6 +844,46 @@ async function routeMemory(req: IncomingMessage, res: ServerResponse, deps: BotS
 	throw new HttpError(404, "not found");
 }
 
+// Scan backwards across storage pages so hidden activity doesn't cost the browser a round trip per page.
+// As in app.html's shownTurns, a turn starts with a user, bot or routine. Keep every item for settings changes.
+async function historyPage(chat: Chat, limit: number, before: Cursor | undefined, query: URLSearchParams, deps: BotServerDeps, res: ServerResponse) {
+	const turns = Number(query.get("turns"));
+	if (!Number.isSafeInteger(turns) || turns <= 0) return chat.history(limit, before);
+	const tools = query.has("tools");
+	const talk = query.has("botTalk");
+	const cards = tools || !deps.bots ? undefined : await deps.approvals?.callIds(chat.id, deps.bots.main());
+	const delivered = new Set<string>();
+	const pages: ChatItem[][] = [];
+	let count = 0, visible = false;
+	for (;;) {
+		const page = await chat.history(limit, before);
+		pages.push(page.items);
+		for (let i = page.items.length - 1; i >= 0; i--) {
+			const item = page.items[i]!;
+			switch (item.kind) {
+				case "tool":
+					if (talk && !item.isError) delivered.add(item.callId);
+					break;
+				case "assistant":
+					visible ||= tools || !!item.text || !!item.error || item.aborted || item.tools.some((call) =>
+						cards?.has(call.id) || (call.name === "message_bot" && typeof call.args.text === "string" && delivered.has(call.id)));
+					break;
+				case "sent-images": case "topic-closed": case "topic-renamed":
+					visible = true;
+					break;
+				case "user": case "bot": case "routine":
+					if (visible || item.kind === "user" || (item.kind === "bot" ? talk : query.has("routineRuns"))) count++;
+					visible = false;
+					break;
+			}
+		}
+		if (page.before === null || count + Number(visible) >= turns || res.destroyed) {
+			return { items: pages.reverse().flat(), before: page.before };
+		}
+		before = page.before;
+	}
+}
+
 async function routeChat(req: IncomingMessage, res: ServerResponse, deps: BotServerDeps, url: URL, method: string) {
 	const bots = deps.bots;
 	if (bots === undefined) throw new HttpError(404, "not found");
@@ -787,11 +893,13 @@ async function routeChat(req: IncomingMessage, res: ServerResponse, deps: BotSer
 		const chat = await chatFor(bots, bot, topic);
 		const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || HISTORY_LIMIT, 1), 200);
 		const before = decodeCursor(url.searchParams.get("before"));
-		const page = await chat.history(limit, before);
 		// A topic's first page also carries the main-chat messages in it, which its view shows above its thread.
 		const shown = topicId(topic);
-		const extra = shown === undefined || before !== undefined ? {} : { messages: await bots.topicMessages(shown) };
-		sendJson(res, 200, { items: page.items, before: encodeCursor(page.before), live: chat.live, ...extra });
+		const [page, messages] = await Promise.all([
+			historyPage(chat, limit, before, url.searchParams, deps, res),
+			shown === undefined || before !== undefined ? undefined : bots.topicMessages(shown),
+		]);
+		if (!res.destroyed) sendJson(res, 200, { items: page.items, before: encodeCursor(page.before), live: chat.live, messages });
 		return;
 	}
 	if (method === "POST" && url.pathname === "/api/chat") {
@@ -839,7 +947,7 @@ async function routeChat(req: IncomingMessage, res: ServerResponse, deps: BotSer
 		const chat = await chatFor(bots, bot, topic);
 		const shown = topicId(topic);
 		const owner = shown === undefined ? (given(bot) ? Number(bot) : bots.main()) : (await bots.topic(shown))?.topic.bot;
-		return streamChat(req, res, chat, owner ?? bots.main(), bots, deps);
+		return streamChat(req, res, chat, owner ?? bots.main(), bots, deps, url.searchParams.has("deltas"));
 	}
 	if (method === "GET" && url.pathname === "/api/chat/computer") {
 		sendJson(res, 200, (await (await chatFor(bots, bot, topic)).computer()) ?? { steps: [] });

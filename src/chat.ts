@@ -360,7 +360,7 @@ export function createChat(deps: { harness: Harness; conversation: Conversation;
 		if (!driving && poll !== undefined) {
 			clearInterval(poll);
 			poll = undefined;
-		}
+		} else if (!driving) return; // ordinary chat tokens don't change the computer pane
 		void pushComputer();
 	}
 
@@ -371,9 +371,8 @@ export function createChat(deps: { harness: Harness; conversation: Conversation;
 		let last = after;
 		let cursor: Cursor | undefined;
 		do {
-			const page = await conversation.entries({ order: "ascending", ...(after === undefined ? first : { minEntryId: after }) }, 200, cursor, ctx);
+			const page = await conversation.entries({ order: "ascending", ...(after === undefined ? first : { minEntryId: (after + 1) as EntryId }) }, 200, cursor, ctx);
 			for (const entry of page.items) {
-				if (last !== undefined && entry.id <= last) continue;
 				last = entry.id;
 				const item = toChatItem(entry);
 				if (item !== undefined) items.push(item);

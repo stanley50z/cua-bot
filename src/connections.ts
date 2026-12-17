@@ -110,14 +110,11 @@ export function createConnections(deps: ConnectionsDeps) {
 		const local = new Set([...here.addresses(), here.name, "localhost"].map((name) => name.toLowerCase()));
 		const isHere = (address: string) => local.has(address.toLowerCase()) || /^127\./.test(address);
 
-		let spaces: Space[];
 		let spacesError: string | undefined;
-		try {
-			spaces = await deps.spaces();
-		} catch (error) {
+		const listing = deps.spaces().catch((error: unknown) => {
 			spacesError = error instanceof Error ? error.message : String(error);
-			spaces = deps.fallback();
-		}
+			return deps.fallback();
+		});
 
 		// Aliases that reach the same place (`Host razor overpricedrazor`, or two entries for one address) are one machine.
 		type Target = Awaited<ReturnType<ConnectionsDeps["resolve"]>>;
@@ -133,7 +130,7 @@ export function createConnections(deps: ConnectionsDeps) {
 		}
 		const hereAliases = [...groups.values()].filter((group) => isHere(group.address)).flatMap((group) => group.aliases);
 		const remote = [...groups.values()].filter((group) => !isHere(group.address));
-		const online = await Promise.all(remote.map((group) => deps.probe(group.address, group.port)));
+		const [spaces, online] = await Promise.all([listing, Promise.all(remote.map((group) => deps.probe(group.address, group.port)))]);
 
 		const hereSpaces: SpaceView[] = [];
 		const otherSpaces: SpaceView[] = [];
