@@ -556,16 +556,16 @@ const unknownTag = (names: string[], tags: TagView[]) => {
 
 /**
  * What a message from the owner, another bot or Grok Bot to bot `id` brings up beyond that bot's memory section, as a note
- * for the bot; undefined when it brings up nothing. src/turns.ts places it before the message.
+ * for the bot; undefined when it brings up nothing. src/turns.ts puts it at the start of the message.
  */
 export async function messageNote(memory: Memory, message: string, id: number, bots: BotRef[]): Promise<string | undefined> {
 	const me = bots.find((bot) => bot.id === id);
 	const { keywords, facts, records } = await memory.searchMessage(message, seenBy(me, await memory.tagViews(bots)), me);
 	if (facts.length + records.length === 0) return undefined;
-	const how = keywords === undefined ? "that bear on the next message" : `matching keywords in the next message (${keywords.join(", ")})`;
+	const how = keywords === undefined ? "that bear on the message below" : `matching keywords in the message below (${keywords.join(", ")})`;
 	const parts = [
 		...(facts.length === 0 ? [] : [`Older saved facts, not in your memory section, ${how}:\n${listed(facts)}`]),
-		...(records.length === 0 ? [] : [`Lines of your work log, ${WORK_LOG} in your folder, that bear on the next message:\n${records.map((record) => `- ${record}`).join("\n")}`]),
+		...(records.length === 0 ? [] : [`Lines of your work log, ${WORK_LOG} in your folder, that bear on the message below:\n${records.map((record) => `- ${record}`).join("\n")}`]),
 	];
 	return `[search_memory] ${parts.join("\n")}`;
 }

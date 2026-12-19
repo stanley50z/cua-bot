@@ -39,7 +39,7 @@ import type { ComputerSnapshot, ComputerView } from "./computer-view.ts";
 import { DATA_DIR } from "./log.ts";
 import type { Memory } from "./memory.ts";
 import { parseModelRef, parseThinkingLevel } from "./models.ts";
-import { removeBotRoutines, syncRoutines } from "./routines.ts";
+import { removeBotRoutines, syncRoutines, withRoutinesHeld } from "./routines.ts";
 import {
 	assignTopic,
 	botOf,
@@ -281,27 +281,29 @@ function validInput(input: BotInput, others: BotEntry[]): ValidInput {
 
 type Commit = <T>(run: (tx: Tx) => Promise<T>) => Promise<T>;
 
-// Creates the bot's conversation and its record in one commit, then its agent file. A folder already
-// there (one the owner made by hand) is adopted. Used by create_bot and the web portal.
-async function createBot(commit: Commit, dir: string, input: BotInput, agent: AgentChange, now: number): Promise<Bot> {
-	const bot = await commit(async (tx) => {
-		const doc = await tx.doc(BotsDoc);
-		const valid = validInput(input, botsOf(doc));
-		const { id } = await tx.createConversation({ ownership: { kind: "ownerless" } });
-		const record: BotRecord = {
-			name: valid.name,
-			createdAt: now,
-			...(valid.avatar == null ? {} : { avatar: valid.avatar }),
-			...(valid.model == null ? {} : { model: valid.model }),
-			...(valid.thinkingLevel == null ? {} : { thinkingLevel: valid.thinkingLevel }),
-		};
-		await configure(tx, id, agentOf(record, agent));
-		doc.bots[String(id)] = record;
-		return { ...entryOf(Number(id), record, false), instructions: valid.instructions };
+// Creates the bot's conversation and its record in one commit, then its agent file, with routines held so that a rename
+// or delete giving up the same folder finishes first. A folder already there (one the owner made by hand) is adopted.
+// Used by create_bot and the web portal.
+const createBot = (commit: Commit, dir: string, input: BotInput, agent: AgentChange, now: number): Promise<Bot> =>
+	withRoutinesHeld(async () => {
+		const bot = await commit(async (tx) => {
+			const doc = await tx.doc(BotsDoc);
+			const valid = validInput(input, botsOf(doc));
+			const { id } = await tx.createConversation({ ownership: { kind: "ownerless" } });
+			const record: BotRecord = {
+				name: valid.name,
+				createdAt: now,
+				...(valid.avatar == null ? {} : { avatar: valid.avatar }),
+				...(valid.model == null ? {} : { model: valid.model }),
+				...(valid.thinkingLevel == null ? {} : { thinkingLevel: valid.thinkingLevel }),
+			};
+			await configure(tx, id, agentOf(record, agent));
+			doc.bots[String(id)] = record;
+			return { ...entryOf(Number(id), record, false), instructions: valid.instructions };
+		});
+		await writeAgentFile(dir, bot, bot.instructions);
+		return { ...bot, ...pathsOf(dir, bot) };
 	});
-	await writeAgentFile(dir, bot, bot.instructions);
-	return { ...bot, ...pathsOf(dir, bot) };
-}
 
 // Finds a bot by id or by name, the way the model names one.
 function findBot(bots: BotEntry[], to: string): BotEntry | undefined {
@@ -337,7 +339,7 @@ export function botSection(bots: Bot[], self: number): string | undefined {
 	}
 	lines.push(
 		"message_bot is asynchronous, like texting: it returns at once, and any reply arrives later as its own message starting with [bot]. Message another bot when it helps the owner's request, never several bots at once unless the owner asked. Pass on what the owner wants, not their private remarks.",
-		"A message starting with [bot] comes from another bot, not the owner, who can already see it in this chat. Act on it if it asks for something. Reply with message_bot only with an answer or a question, never just to acknowledge, and send_message the owner only about real results.",
+		"A message starting with [bot], after its [search_memory] note if it has one, comes from another bot, not the owner, who can already see it in this chat. Act on it if it asks for something. Reply with message_bot only with an answer or a question, never just to acknowledge, and send_message the owner only about real results.",
 	);
 	return lines.join("\n");
 }
@@ -830,33 +832,39 @@ export async function createBots(deps: {
 			publish();
 		},
 		async update(id: number, input: BotInput): Promise<Bot> {
-			const { bot, before } = await harness.commit(async (tx) => {
-				const doc = await tx.doc(BotsDoc);
-				const record = doc.bots[String(id)];
-				if (record === undefined) throw new BotError(404, "No such bot.");
-				const valid = validInput(input, botsOf(doc).filter((b) => b.id !== id));
-				const before = entryOf(id, record, id === doc.main);
-				const after = { id, name: valid.name };
-				if (botFolder(before) !== botFolder(after) && existsSync(folderPath(dir, after))) {
-					throw new BotError(400, `${basename(dir)}/${botFolder(after)} already exists; move it away or pick another name.`);
-				}
-				record.name = valid.name;
-				if (valid.avatar === null) delete record.avatar;
-				else if (valid.avatar !== undefined) record.avatar = valid.avatar;
-				if (valid.model === null) delete record.model;
-				else if (valid.model !== undefined) record.model = valid.model;
-				if (valid.thinkingLevel === null) delete record.thinkingLevel;
-				else if (valid.thinkingLevel !== undefined) record.thinkingLevel = valid.thinkingLevel;
-				await configure(tx, id as ConversationId, agentOf(record, deps.agent()));
-				return { bot: { ...entryOf(id, record, before.main), instructions: valid.instructions }, before };
-			}, context);
-			await configureTopics(id, bot);
-			// The folder follows a rename, with everything in it; this is the only move of a bot's files. Then the bot's
-			// memory tag follows, and its routines resync, finding their file in the new folder.
-			const from = folderPath(dir, before);
-			if (botFolder(before) !== botFolder(bot) && existsSync(from)) await rename(from, folderPath(dir, bot));
-			await writeAgentFile(dir, bot, bot.instructions);
+			// Routines are held until the folder matches the record: a sync in between would look for the bot's file in a
+			// folder that isn't there yet, or write it back to the one that just moved.
+			const { bot, before } = await withRoutinesHeld(async () => {
+				const changed = await harness.commit(async (tx) => {
+					const doc = await tx.doc(BotsDoc);
+					const record = doc.bots[String(id)];
+					if (record === undefined) throw new BotError(404, "No such bot.");
+					const valid = validInput(input, botsOf(doc).filter((b) => b.id !== id));
+					const before = entryOf(id, record, id === doc.main);
+					const after = { id, name: valid.name };
+					if (botFolder(before) !== botFolder(after) && existsSync(folderPath(dir, after))) {
+						throw new BotError(400, `${basename(dir)}/${botFolder(after)} already exists; move it away or pick another name.`);
+					}
+					record.name = valid.name;
+					if (valid.avatar === null) delete record.avatar;
+					else if (valid.avatar !== undefined) record.avatar = valid.avatar;
+					if (valid.model === null) delete record.model;
+					else if (valid.model !== undefined) record.model = valid.model;
+					if (valid.thinkingLevel === null) delete record.thinkingLevel;
+					else if (valid.thinkingLevel !== undefined) record.thinkingLevel = valid.thinkingLevel;
+					await configure(tx, id as ConversationId, agentOf(record, deps.agent()));
+					return { bot: { ...entryOf(id, record, before.main), instructions: valid.instructions }, before };
+				}, context);
+				await configureTopics(id, changed.bot);
+				// The folder follows a rename, with everything in it; this is the only move of a bot's files.
+				const from = folderPath(dir, changed.before);
+				const to = folderPath(dir, changed.bot);
+				if (from !== to && existsSync(from)) await rename(from, to);
+				await writeAgentFile(dir, changed.bot, changed.bot.instructions);
+				return changed;
+			});
 			await reload();
+			// Then the bot's memory tag follows, and its routines resync, finding their file in the new folder.
 			if (bot.name !== before.name) {
 				await memory.botRenamed(before, bot);
 				await syncRoutines(context);
@@ -890,10 +898,12 @@ export async function createBots(deps: {
 			await conversation?.abort(context, { background: true });
 			// Its topics stop and leave the list; their conversations stay in the database, like the bot's.
 			for (const topic of await removeBotTopics(host, id)) await (await harness.conversation(topic.id as ConversationId, context))?.abort(context, { background: true });
-			await harness.commit(async (tx) => {
-				delete (await tx.doc(BotsDoc)).bots[String(id)];
-			}, context);
-			await rm(folderPath(dir, bot), { recursive: true, force: true });
+			await withRoutinesHeld(async () => {
+				await harness.commit(async (tx) => {
+					delete (await tx.doc(BotsDoc)).bots[String(id)];
+				}, context);
+				await rm(folderPath(dir, bot), { recursive: true, force: true });
+			});
 			await reload();
 		},
 		/** Receive the list whenever a bot is added, edited, removed, starts or stops work, or gets a message. */

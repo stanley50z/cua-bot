@@ -395,6 +395,13 @@ function enqueue<T>(b: BoundRoutines, fn: () => Promise<T>): Promise<T> {
 	return run;
 }
 
+/**
+ * Run `change` while no routine sync, edit or removal runs. src/bots.ts holds it from the commit that adds, renames or
+ * drops a bot's record until the bot's folder matches. `change` must not call this module's queued functions
+ * (syncRoutines, addRoutine and the rest): they would wait for it forever.
+ */
+export const withRoutinesHeld = <T>(change: () => Promise<T>): Promise<T> => enqueue(requireBound(), change);
+
 async function snapshotItems(b: BoundRoutines, bot: RoutineBot, ctx: Context): Promise<{ [id: string]: RoutineItem }> {
 	return (await b.harness.snapshot(RoutinesDoc, bot.id as ConversationId, ctx))?.items ?? {};
 }

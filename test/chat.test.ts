@@ -450,7 +450,7 @@ test("a login failure keeps the owner's follow-up across reload and resumes both
 			await finish.promise;
 			return fauxAssistantMessage([], { stopReason: "error", errorMessage: "OAuth refresh failed for openai: " + detail });
 		},
-	], undefined, undefined, { database });
+	], undefined, async (_bot, message) => (message === "second" ? "[search_memory] a note" : undefined), { database });
 	try {
 		const events = await collect(bot.base, wentIdle, async () => {
 			await post(bot.base, "/api/chat", { text: "first" });
@@ -476,7 +476,7 @@ test("a login failure keeps the owner's follow-up across reload and resumes both
 		await bot.bots.resumeAfterLogin();
 		await bot.root.waitForIdle(context);
 		await bot.bots.resumeAfterLogin();
-		assert.deepEqual(seen, ["first", "second"]);
+		assert.deepEqual(seen, ["first", "[search_memory] a note\n\nsecond"]);
 		assert.equal(bot.faux.state.callCount, 1);
 		const after = await (await fetch(`${bot.base}/api/chat`)).json();
 		assert.deepEqual(after.items.flatMap((i: ChatItem) => i.kind === "user" ? [i.text] : []), ["first", "second"]);
@@ -514,7 +514,7 @@ test("a login failure resumes an already recorded message, but other model failu
 	}
 });
 
-test("a message sent while the bot works reaches it after the current tool round, in the same turn, right after its memory note", async () => {
+test("a message sent while the bot works reaches it after the current tool round, in the same turn, with its memory note", async () => {
 	const started = Promise.withResolvers<void>();
 	const finish = Promise.withResolvers<void>();
 	let seen: string[] = [];
@@ -542,7 +542,7 @@ test("a message sent while the bot works reaches it after the current tool round
 			assert.equal((await post(bot.base, "/api/chat", { text: "use pnpm" })).status, 202);
 			finish.resolve();
 		});
-		assert.deepEqual(seen, ["run the build", "[search_memory] pnpm is the project's package manager", "use pnpm"]);
+		assert.deepEqual(seen, ["run the build", "[search_memory] pnpm is the project's package manager\n\nuse pnpm"]);
 		assert.deepEqual(items(events).map((item) => item.kind), ["user", "assistant", "tool", "user", "assistant"]);
 		assert.equal(bot.faux.state.callCount, 3, "the message joined the running turn instead of starting another");
 	} finally {

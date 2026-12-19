@@ -2,7 +2,7 @@
 // reactions, messages from other bots (message_bot), Grok Bot's messages (src/grok.ts), routine firings, approval
 // outcomes, and the owner closing a topic (src/topics.ts). A topic's turns go to the topic's conversation and search
 // memory as its bot. For each kind of turn this module decides whether memory is searched first (owner, bot and Grok Bot
-// messages only, the note submitted just ahead of the message), what the turn does while the bot is busy, its request id, and the entry kind the chat reads it back by
+// messages only, the note going in as the first part of the message), what the turn does while the bot is busy, its request id, and the entry kind the chat reads it back by
 // (src/chat.ts). The texts the model reads are the callers', except a bot message's and a reaction's, which are built
 // here from the data their entries keep.
 // main.ts calls createTurns(memoryNote) once and hands the result to createBotsExtension, bindRoutines, and
@@ -10,14 +10,14 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { ConversationHandle, Harness, InputSubmissionDraft, Submission, UserInput } from "@earendil-works/pi-durable";
 import type { BotLookup } from "./bots.ts";
-import { APPROVAL_OUTCOME, BOT_MESSAGE, type BotMessage, GROK_MESSAGE, MEMORY_NOTE, REACTION, type Reaction, reactionText, ROUTINE_FIRING, textOf, TOPIC_CLOSE, type WhenBusy } from "./chat.ts";
+import { APPROVAL_OUTCOME, BOT_MESSAGE, type BotMessage, GROK_MESSAGE, OWNER_MESSAGE, REACTION, type Reaction, reactionText, ROUTINE_FIRING, textOf, TOPIC_CLOSE, type WhenBusy } from "./chat.ts";
 import { botOf, topicOf } from "./topics.ts";
 
 /** What the memory search reads the bot list through: the Harness, or a tool's or task's own reader. */
 export type Reader = Pick<Harness, "snapshot">;
 
 /**
- * What memory holds for `message` to bot `bot`, as a note deliver() submits just ahead of it; undefined when it
+ * What memory holds for `message` to bot `bot`, as a note deliver() puts at the start of it; undefined when it
  * brings up nothing. main.ts searches with messageNote (src/memory.ts) over the bot list `read` gives.
  */
 export type MemoryNote = (bot: number, message: string, read: Reader, context: Context) => Promise<string | undefined>;
@@ -100,17 +100,19 @@ export type Turns = ReturnType<typeof createTurns>;
 /** The one way a turn reaches a bot. `memoryNote` searches memory for owner, bot and Grok Bot messages. */
 export function createTurns(memoryNote: MemoryNote) {
 	/**
-	 * Submit `turn` to the bot whose conversation `to` is, after the memory note its kind calls for. `read` reads the
+	 * Submit `turn` to the bot whose conversation `to` is, with the memory note its kind calls for. `read` reads the
 	 * bot list for that search. Returns the submission; wait on it for the answer.
 	 */
 	async function deliver(to: ConversationHandle, turn: Turn, read: Reader, context: Context): Promise<Submission> {
 		const { search, draft } = draftOf(turn);
 		if (search !== undefined) {
 			const note = await memoryNote(await botOf(read, to.id, context), search, read, context);
-			// The note is a write of its own, committed before the message, and the Harness places the two independently.
-			// On an idle bot with nothing queued, and no other delivery in between, the note lands right before the
-			// message. Otherwise it can land before other messages, or a whole run before its own (issue 6).
-			if (note !== undefined) await to.submit({ type: "write", entry: { kind: MEMORY_NOTE, model: [{ role: "user", content: note, timestamp: Date.now() }] } }, context);
+			// The note is part of the message, not a write of its own: the Harness places a queued write at the next tool
+			// round, which can be a whole run before the message, and keeps it when the message is withdrawn.
+			if (note !== undefined) {
+				const message = typeof draft.content === "string" ? [{ type: "text" as const, text: draft.content }] : draft.content;
+				return to.submit({ ...draft, content: [{ type: "text", text: `${note}\n\n` }, ...message], entry: draft.entry ?? { kind: OWNER_MESSAGE } }, context);
+			}
 		}
 		return to.submit(draft, context);
 	}

@@ -1,5 +1,5 @@
 // Every kind of turn reaching a bot through src/turns.ts, read back the way the chat reads it (src/chat.ts): its chat
-// item, the memory note before owner and bot messages, the busy rule, the request id, /say's answer, where an approval
+// item, the memory note in owner and bot messages, the busy rule, the request id, /say's answer, where an approval
 // outcome goes, and message_bot with only the extensions installed. Harness on MemoryStorage, faux model.
 // Run from the repo root:  node --test test/turns.test.ts
 import assert from "node:assert/strict";
@@ -14,7 +14,7 @@ import { type FauxResponseStep, fauxAssistantMessage, fauxProvider, fauxText, fa
 import { type Conversation, type ConversationId, createRegistry, defineExtension, defineTool, type EntryRecord, Harness, InboxDoc, MemoryStorage } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { botLookup, createBots, createBotsExtension, readBots } from "../src/bots.ts";
-import { APPROVAL_OUTCOME, BOT_MESSAGE, type ChatItem, createChat, MEMORY_NOTE, REACTION, ROUTINE_FIRING, SEND_MESSAGE, toChatItem } from "../src/chat.ts";
+import { APPROVAL_OUTCOME, BOT_MESSAGE, type ChatItem, createChat, OWNER_MESSAGE, REACTION, ROUTINE_FIRING, SEND_MESSAGE, toChatItem } from "../src/chat.ts";
 import { createMemory } from "../src/memory.ts";
 import { bindRoutines } from "../src/routines.ts";
 import { createTurns, type MemoryNote } from "../src/turns.ts";
@@ -59,7 +59,7 @@ function holdExtension() {
 }
 
 // The faux model answers by the last user message, since several conversations can ask in any order.
-async function open(options: { memoryNote?: MemoryNote; answer?: (messages: Message[]) => AssistantMessage; hold?: ReturnType<typeof holdExtension>; hosted?: boolean; afterTool?: (tool: string) => AssistantMessage | undefined } = {}) {
+async function open(options: { memoryNote?: MemoryNote; answer?: (messages: Message[]) => AssistantMessage | Promise<AssistantMessage>; hold?: ReturnType<typeof holdExtension>; hosted?: boolean; afterTool?: (tool: string) => AssistantMessage | undefined } = {}) {
 	const temp = await mkdtemp(join(tmpdir(), "cua-bot-turns-"));
 	const dir = join(temp, "bots");
 	const faux = fauxProvider();
@@ -103,7 +103,7 @@ async function open(options: { memoryNote?: MemoryNote; answer?: (messages: Mess
 const entries = async (conversation: Pick<Conversation, "entries">) => (await conversation.entries({ order: "ascending" }, 500, undefined, context)).items;
 const shown = (list: readonly EntryRecord[]) => list.flatMap((entry) => toChatItem(entry) ?? []).filter((item) => item.kind !== "assistant");
 
-test("each kind of turn shows as its chat item, with a memory note right before owner and bot messages only", { timeout: 20_000 }, async () => {
+test("each kind of turn shows as its chat item, with a memory note in owner and bot messages only", { timeout: 20_000 }, async () => {
 	const searched: string[] = [];
 	const bot = await open({
 		memoryNote: async (_bot, message) => {
@@ -138,13 +138,13 @@ test("each kind of turn shows as its chat item, with a memory note right before 
 		);
 		assert.deepEqual(
 			list.filter((entry) => entry.model?.[0]?.role === "user").map((entry) => entry.kind),
-			[MEMORY_NOTE, "pi.user", REACTION, MEMORY_NOTE, BOT_MESSAGE, ROUTINE_FIRING, ROUTINE_FIRING, APPROVAL_OUTCOME, "pi.user"],
-			"a note right before the owner's and the bot's message, none before the others, and none when the search finds nothing",
+			[OWNER_MESSAGE, REACTION, BOT_MESSAGE, ROUTINE_FIRING, ROUTINE_FIRING, APPROVAL_OUTCOME, "pi.user"],
+			"a note is no entry of its own, and an owner message without one is a plain user entry",
 		);
 		assert.deepEqual(searched, ["plan my week", "Found 3 flights.", "thanks"], "a bot message is searched without its [bot] header, a message with an image by its text");
 		const read = (kind: string) => textOf(list.find((entry) => entry.kind === kind)?.model?.[0]);
-		assert.equal(read(BOT_MESSAGE), "[bot] Message from Scout (id 9), another of the owner's bots:\nFound 3 flights.");
-		assert.equal(read(MEMORY_NOTE), "[search_memory] about plan my week");
+		assert.equal(read(BOT_MESSAGE), "[search_memory] about Found 3 flights.\n\n[bot] Message from Scout (id 9), another of the owner's bots:\nFound 3 flights.");
+		assert.equal(read(OWNER_MESSAGE), "[search_memory] about plan my week\n\nplan my week");
 		assert.match(read(REACTION), /^\[The owner reacted 👍 to your message: "Booked\."\./);
 	} finally {
 		await bot.close();
@@ -306,11 +306,107 @@ test("message_bot delivers with its memory note when only the extensions are ins
 			assert.ok(Date.now() < deadline, "the message never landed");
 			await new Promise((resolve) => setTimeout(resolve, 20));
 		}
-		assert.deepEqual(list.slice(0, 2).map((entry) => entry.kind), [MEMORY_NOTE, BOT_MESSAGE]);
+		assert.equal(list[0]?.kind, BOT_MESSAGE);
+		assert.match(textOf(list[0]?.model?.[0]), /^\[search_memory\] Tokyo trip in March\n\n\[bot\] Message from Scout/);
 		assert.deepEqual(searched, [[pilot.id, "Find flights to Tokyo.", ["Scout", "Pilot"]]], "searched as Pilot, over the bots the Harness holds");
 		const sender = (await bot.storage.scanTasks({ conversationId: scout.id as ConversationId }, 100, undefined, context)).items.find((task) => (task.input as { callId?: string }).callId === "m1");
 		assert.equal((await bot.storage.submissionByRequest(pilotChat.id, `bot:${sender?.id}`, context))?.id !== undefined, true, "its request id names message_bot's tool task");
-		assert.deepEqual(shown(list), [{ id: list[1]?.id, kind: "bot", from: scout.id, name: "Scout", text: "Find flights to Tokyo.", at: (list[1]?.model?.[0] as { timestamp: number }).timestamp }] satisfies ChatItem[]);
+		assert.deepEqual(shown(list), [{ id: list[0]?.id, kind: "bot", from: scout.id, name: "Scout", text: "Find flights to Tokyo.", at: (list[0]?.model?.[0] as { timestamp: number }).timestamp }] satisfies ChatItem[]);
+	} finally {
+		await bot.close();
+	}
+});
+
+// Notes and messages of a conversation in the order the bot reads them: N1 is the note for M1, A a reply, T a tool result.
+const order = async (conversation: Pick<Conversation, "entries">) =>
+	(await entries(conversation)).flatMap((entry) => (entry.model ?? []) as Message[]).flatMap((message) => (message.role === "assistant" ? ["A"] : message.role === "toolResult" ? ["T"] : (textOf(message).match(/\b[NM]\d\b/g) ?? []))).join(" ");
+const noteFor: MemoryNote = async (_bot, message) => (/^M\d/.test(message) ? `[search_memory] N${message[1]}` : undefined);
+
+test("a memory note reaches the bot right before its own message, however the messages queue", { timeout: 20_000 }, async (t) => {
+	type Bot = Awaited<ReturnType<typeof open>>;
+	type Deliver = (turn: Parameters<Bot["turns"]["deliver"]>[1]) => ReturnType<Bot["turns"]["deliver"]>;
+	const steer = (n: number) => ({ kind: "owner", content: `M${n}`, whenBusy: "steer" }) as const;
+	const followUp = (n: number) => ({ kind: "owner", content: `M${n}`, whenBusy: "followUp" }) as const;
+	const message = (n: number) => ({ kind: "bot", from: { id: 9, name: "Scout" }, text: `M${n}`, task: n }) as const;
+
+	// A bot whose turn "wait" holds in a tool, and whose turn "fail" ends in a model error once `release` is called.
+	const run = (name: string, expected: string, body: (bot: Bot, deliver: Deliver, hold: ReturnType<typeof holdExtension>, failing: PromiseWithResolvers<void>) => Promise<void>) =>
+		t.test(name, async () => {
+			const hold = holdExtension();
+			const failing = Promise.withResolvers<void>();
+			const release = Promise.withResolvers<void>();
+			const bot = await open({
+				hold,
+				memoryNote: noteFor,
+				answer: async (messages) => {
+					if (lastUser(messages) === "wait") return fauxAssistantMessage([fauxToolCall("hold", {})], { stopReason: "toolUse" });
+					if (lastUser(messages) !== "fail") return quiet;
+					failing.resolve();
+					await release.promise;
+					return fauxAssistantMessage([], { stopReason: "error", errorMessage: "Unknown model" });
+				},
+			});
+			const releaseAll = { ...hold, release: () => { hold.release(); release.resolve(); } };
+			try {
+				await body(bot, (turn) => bot.turns.deliver(bot.root, turn, bot.harness, context), releaseAll, failing);
+				await bot.root.waitForIdle(context);
+				assert.equal(await order(bot.root), expected);
+			} finally {
+				releaseAll.release();
+				await bot.close();
+			}
+		});
+	const queued = (name: string, turns: Parameters<Deliver>[0][], expected: string) =>
+		run(name, expected, async (_bot, deliver, hold) => {
+			await deliver({ kind: "owner", content: "wait" });
+			await hold.started;
+			const sent = [];
+			for (const turn of turns) sent.push(await deliver(turn));
+			hold.release();
+			for (const submission of sent) await submission.wait(context);
+		});
+
+	await queued("two followUps", [message(1), followUp(2)], "A T A N1 M1 A N2 M2 A");
+	await queued("two steers", [steer(1), steer(2)], "A T N1 M1 A N2 M2 A");
+	await queued("a message without whenBusy, as /say sends", [{ kind: "owner", content: "M1" }], "A T A N1 M1 A");
+	await run("a followUp left by a failed turn", "A N1 M1 A N2 M2 A", async (bot, deliver, hold, failing) => {
+		const failed = await deliver({ kind: "owner", content: "fail" });
+		await failing.promise;
+		const left = await deliver(message(1));
+		hold.release();
+		await failed.wait(context);
+		await bot.root.waitForIdle(context);
+		const next = await deliver(message(2));
+		for (const submission of [left, next]) await submission.wait(context);
+	});
+	await run("a message withdrawn by a stop takes its note along", "A T N2 M2 A", async (bot, deliver, hold) => {
+		await deliver({ kind: "owner", content: "wait" });
+		await hold.started;
+		await deliver(message(1));
+		const stopped = bot.root.abort(context);
+		hold.release();
+		await stopped;
+		await (await deliver(message(2))).wait(context);
+	});
+	await run("two deliveries at once to an idle bot", "N1 M1 A N2 M2 A", async (_bot, deliver) => {
+		for (const submission of await Promise.all([deliver(message(1)), deliver(message(2))])) await submission.wait(context);
+	});
+	await run("a bot message delivered twice", "N1 M1 A", async (_bot, deliver) => {
+		for (let i = 0; i < 2; i++) await (await deliver(message(1))).wait(context);
+	});
+});
+
+test("the chat shows an owner message and its images without the memory note", { timeout: 20_000 }, async () => {
+	const bot = await open({ memoryNote: noteFor });
+	try {
+		const chat = createChat({ harness: bot.harness, conversation: bot.root, context, turns: bot.turns });
+		await chat.send("M1 look", [{ data: PIXEL, mimeType: "image/png" }]);
+		await bot.root.waitForIdle(context);
+		const item = (await chat.history(10)).items.find((item) => item.kind === "user");
+		assert.deepEqual({ ...item, id: 0, at: 0 }, { id: 0, kind: "user", text: "M1 look", at: 0, images: 1 });
+		assert.deepEqual(await chat.image(item!.id, 0), { data: PIXEL, mimeType: "image/png" });
+		assert.equal(await order(bot.root), "N1 M1 A");
+		await chat.close();
 	} finally {
 		await bot.close();
 	}

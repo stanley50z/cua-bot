@@ -239,7 +239,7 @@ test("a message searches the log facts older than its memory section shows, skip
 		await fillRecent(memory);
 
 		const note = await messageNote(memory, "Any weekly plumber news?", scout.id, [scout, dev]);
-		assert.match(note ?? "", /^\[search_memory\] Older saved facts, not in your memory section, matching keywords in the next message \(plumber\):\n/);
+		assert.match(note ?? "", /^\[search_memory\] Older saved facts, not in your memory section, matching keywords in the message below \(plumber\):\n/);
 		assert.match(note ?? "", /Plumber comes Tuesday \[every-bot\] \(log\)/);
 		assert.match(note ?? "", /Plumber invoice paid \[@scout\] \(log\)/, "a word in 4 of 39 facts is a keyword");
 		assert.doesNotMatch(note ?? "", /Weekly chore/, "a word in 5 of 39 facts is not a keyword");
@@ -265,7 +265,7 @@ test("a note leaves out the facts the memory section already shows", () =>
 		assert.doesNotMatch(section, /Orchid show tickets booked/);
 		const note = (await messageNote(memory, "any orchid or tulip news?", scout.id, [scout])) ?? "";
 		assert.deepEqual(note.split("\n").slice(1), ["- (2026-10-31) Orchid show tickets booked [every-bot] (log)"], "only the fact the section doesn't show");
-		assert.match(note, /in the next message \(orchid\):\n/, "a word that only finds facts in the section is not a keyword");
+		assert.match(note, /in the message below \(orchid\):\n/, "a word that only finds facts in the section is not a keyword");
 		assert.equal(await messageNote(memory, "any tulip news?", scout.id, [scout]), undefined, "every match is already in the section, so no note");
 		assert.deepEqual((await memory.search(["orchid"], sees("every-bot"))).length, 3, "search_memory still searches everything the bot can see");
 	}));
@@ -289,7 +289,7 @@ test("with a relevance judge, a note holds the older facts it scores 0.7 or high
 
 		assert.equal(
 			await messageNote(memory, "who can fix a leak?", scout.id, [scout, dev]),
-			"[search_memory] Older saved facts, not in your memory section, that bear on the next message:\n- (2026-10-31) Sink repaired by Joe [every-bot] (log)\n- (2026-10-31) Orchid show tickets booked [every-bot] (log)",
+			"[search_memory] Older saved facts, not in your memory section, that bear on the message below:\n- (2026-10-31) Sink repaired by Joe [every-bot] (log)\n- (2026-10-31) Orchid show tickets booked [every-bot] (log)",
 		);
 		assert.deepEqual(asked, [["who can fix a leak?", ["Orchid show tickets booked", "Sink repaired by Joe", "Tulip bulbs ordered"]]], "the judge gets only this bot's facts that its section doesn't show");
 		assert.equal(await messageNote(memory, "   ", scout.id, [scout, dev]), undefined);
@@ -364,9 +364,9 @@ test("with a relevance judge, the lines of a bot's work log that bear on a messa
 		assert.equal(
 			await messageNote(memory, "any hackathons coming up?", scout.id, [scout, dev]),
 			[
-				"[search_memory] Older saved facts, not in your memory section, that bear on the next message:",
+				"[search_memory] Older saved facts, not in your memory section, that bear on the message below:",
 				"- (2026-10-31) Hackathon team is Jacob and Sida [every-bot] (log)",
-				"Lines of your work log, work-log.md in your folder, that bear on the next message:",
+				"Lines of your work log, work-log.md in your folder, that bear on the message below:",
 				"- (2026-11-01) registered for Hacksgiving",
 				"- (2026-10-30) the owner dropped Hack The Nest; don't resurface",
 			].join("\n"),
@@ -392,7 +392,7 @@ test("a work log is judged even with no older facts, and only for the bot whose 
 		const memory = createMemory({ dir: join(root, "memory"), botsDir, relevance });
 		assert.equal(
 			await messageNote(memory, "hack the nest?", scout.id, [scout, dev]),
-			"[search_memory] Lines of your work log, work-log.md in your folder, that bear on the next message:\n- (2026-10-30) the owner dropped Hack The Nest",
+			"[search_memory] Lines of your work log, work-log.md in your folder, that bear on the message below:\n- (2026-10-30) the owner dropped Hack The Nest",
 		);
 		assert.equal(await messageNote(memory, "hack the nest?", dev.id, [scout, dev]), undefined, "Dev has no work log");
 		assert.equal(await messageNote(memory, "hack the nest?", 77, [scout, dev]), undefined, "a conversation that isn't a bot has no folder");

@@ -93,8 +93,14 @@ export const REACTION = "cua-bot.reaction";
 export type Reaction = { target: number; emoji: string; on: boolean };
 const QUOTE_MAX = 80;
 
-/** Entry kind of what a memory search found for a message from the owner, another bot or Grok Bot (src/memory.ts). src/turns.ts submits it just ahead of that message and says where it lands; the bot reads it, the chat doesn't show it. */
-export const MEMORY_NOTE = "cua-bot.memory-note";
+/**
+ * Entry kind of an owner message that brought up something in memory: its first content part is the note src/turns.ts put
+ * there, which the bot reads and the chat leaves out. An owner message without a note is a plain `pi.user` entry.
+ */
+export const OWNER_MESSAGE = "cua-bot.owner-message";
+
+// What the owner wrote, from the content of an entry or queued input of kind `kind`: an OWNER_MESSAGE's without its note.
+const ownerContent = (kind: string | undefined, content: UserInput): UserInput => (kind === OWNER_MESSAGE && typeof content !== "string" ? content.slice(1) : content);
 
 /** Entry kind of a routine firing (src/routines.ts, delivered by src/turns.ts). Its model message is the `[routine]` text. */
 export const ROUTINE_FIRING = "cua-bot.routine-firing";
@@ -222,14 +228,15 @@ export function toChatItem(entry: EntryRecord): ChatItem | undefined {
 	}
 	if (entry.kind === ROUTINE_FIRING && message?.role === "user") return { id, kind: "routine", text: textOf(message.content), at: message.timestamp };
 	if (entry.kind === APPROVAL_OUTCOME && message?.role === "user") return { id, kind: "approval", text: textOf(message.content), at: message.timestamp };
-	if (UserEntry.is(entry) && message?.role === "user") {
+	if ((UserEntry.is(entry) || entry.kind === OWNER_MESSAGE) && message?.role === "user") {
 		const user = message as UserMessage;
-		const text = textOf(user.content);
+		const content = ownerContent(entry.kind, user.content);
+		const text = textOf(content);
 		// Firings and outcomes from before their entry kinds are plain user entries known only by their prefix. The bot
 		// reads any message with that prefix as a firing or an outcome, so the chat shows it as one too.
 		if (text.startsWith("[routine]")) return { id, kind: "routine", text, at: user.timestamp };
 		if (text.startsWith("[approval]")) return { id, kind: "approval", text, at: user.timestamp };
-		return { id, kind: "user", text, at: user.timestamp, images: imageCount(user.content) };
+		return { id, kind: "user", text, at: user.timestamp, images: imageCount(content) };
 	}
 	if (AssistantEntry.is(entry) && message?.role === "assistant") {
 		const reply = message as AssistantMessage;
@@ -416,9 +423,10 @@ export function createChat(deps: { harness: Harness; conversation: Conversation;
 		if (!loginRequired) return next;
 		const inbox = await harness.snapshot(InboxDoc, conversation.id, ctx);
 		const queued = (inbox?.items ?? []).flatMap((item) => {
-			if (item.mode === "write" || item.entry !== undefined) return [];
-			const images = typeof item.content === "string" ? [] : item.content.filter((part) => part.type === "image");
-			return [{ submissionId: Number(item.id), text: textOf(item.content), images, whenBusy: item.mode }];
+			if (item.mode === "write" || (item.entry !== undefined && item.entry.kind !== OWNER_MESSAGE)) return [];
+			const content = ownerContent(item.entry?.kind, item.content);
+			const images = typeof content === "string" ? [] : content.filter((part) => part.type === "image");
+			return [{ submissionId: Number(item.id), text: textOf(content), images, whenBusy: item.mode }];
 		});
 		return { ...next, loginRequired, queued };
 	}
