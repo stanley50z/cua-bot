@@ -1,6 +1,14 @@
 allowBuilds:
   '@google/genai': false
   protobufjs: false
+minimumReleaseAgeExclude:
+  - '@trycua/cua@0.32.0'
+  - '@trycua/cua-darwin-arm64@0.32.0'
+  - '@trycua/cua-darwin-x64@0.32.0'
+  - '@trycua/cua-linux-arm64-gnu@0.32.0'
+  - '@trycua/cua-linux-x64-gnu@0.32.0'
+  - '@trycua/cua-win32-arm64-msvc@0.32.0'
+  - '@trycua/cua-win32-x64-msvc@0.32.0'
 # windowsHide on pi-env's ssh spawns, so a windowless cua-bot opens no console windows. Drop once upstream has it.
 patchedDependencies:
   '@earendil-works/pi-env': patches/@earendil-works__pi-env.patch
