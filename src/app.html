@@ -190,7 +190,10 @@ dialog .row .btn.danger { margin-right: auto; }
 .thumbs { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 8px; }
 .thumbs a { display: block; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .thumbs img { display: block; height: 110px; width: auto; }
-.composer { flex: none; margin: 8px 22px 18px; border: 1px solid var(--line); border-radius: 12px; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 14px; background: #fff; }
+#quick-send { display: flex; gap: 6px; border: 0; padding: 0; margin: 0 22px; }
+#quick-send .btn { background: var(--bg); border-radius: 8px; font-size: 13px; font-weight: 500; padding: 2px 10px; }
+#quick-send .btn:hover:enabled { background: var(--me); }
+.composer { flex: none; margin: 4px 22px 18px; border: 1px solid var(--line); border-radius: 12px; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 14px; background: #fff; }
 .composer:focus-within { border-color: #9FB2C8; }
 .composer .input { flex: 1; min-width: 0; min-height: 44px; max-height: 200px; overflow-y: auto; outline: none; color: var(--ink); padding: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer .input:empty::before { content: attr(data-placeholder); color: var(--muted); pointer-events: none; }
@@ -629,7 +632,8 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18
   #edit-bot svg { width: 18px; height: 18px; }
   .msgs { padding: 12px 12px 6px; }
   .m { max-width: 88%; }
-  .composer { margin: 6px 10px calc(10px + env(safe-area-inset-bottom)); padding: 6px 6px 6px 12px; }
+  #quick-send { margin: 0 10px; }
+  .composer { margin: 4px 10px calc(10px + env(safe-area-inset-bottom)); padding: 6px 6px 6px 12px; }
   .composer .input { min-height: 40px; padding: 8px 0; }
   .composer .icon { width: 40px; height: 40px; }
 
@@ -755,6 +759,10 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18
     <div class="bar" id="chat-bar"><button type="button" class="btn" id="topic-back" title="Back to all of this bot's messages">← All</button><span id="chat-av"></span><h1 id="chat-h">cua-bot</h1><span id="topic-crumb"><span class="sep" aria-hidden="true">›</span><button type="button" id="topic-name" title="Rename this topic"></button></span><button type="button" class="to-computer" id="to-computer" aria-label="Computer" title="Computer"><svg aria-hidden="true"><use href="#i-screen"/></svg></button><button type="button" class="edit" id="edit-bot" aria-label="Edit this bot" title="Edit name and agent file"><svg><use href="#i-edit"/></svg></button><span class="state" id="chat-state" aria-live="polite"></span><button type="button" class="btn" id="topic-done" title="Close this topic; the bot posts its outcome in the main chat">Done ✓</button><span class="aside" id="model"></span><button class="btn" id="notify" type="button" hidden>Turn on notifications</button></div>
     <div class="banner" id="chat-error" role="alert" hidden></div>
     <div class="msgs" id="msgs" aria-live="polite"></div>
+    <fieldset id="quick-send" aria-label="Quick Send">
+     <button type="button" class="btn">Done</button>
+     <button type="button" class="btn">Refresh</button>
+    </fieldset>
     <form class="composer" id="composer">
      <div class="target" id="target" hidden><span aria-hidden="true">◆</span><span>Replying in <b id="target-name"></b></span><button type="button" id="target-clear" aria-label="Send to the main chat instead" title="Send to the main chat instead"><svg><use href="#i-x"/></svg></button></div>
      <div class="attachments" id="attachments" aria-label="Images to send" hidden></div>
@@ -1343,8 +1351,8 @@ $("input").addEventListener("input", emptyInput);
 
 const blockquote = (quote) => quote.split("\n").map((line) => (line === "" ? ">" : "> " + line)).join("\n");
 
-// The message box as its quotes ({quote}) and the owner's untrimmed text between them ({text}), in order.
-function inputParts() {
+// Read the quotes and untrimmed text in order. Quick Send adds its phrase after the last bit of text.
+function inputParts(phrase = "") {
   const parts = [];
   let typed = "";
   const flush = () => { if (typed !== "") parts.push({ text: typed }); typed = ""; };
@@ -1357,6 +1365,7 @@ function inputParts() {
     }
   };
   walk($("input"));
+  if (phrase) typed += (/\S$/.test(typed) ? "\n" : "") + phrase;
   flush();
   return parts;
 }
@@ -3295,7 +3304,7 @@ function renderVoice() {
   $("voice-start").hidden = !$("set-voice").checked || !!voice;
   $("voice-cancel").hidden = $("voice-status").hidden = !voice;
   $("voice-draft").hidden = !recording;
-  $("send").disabled = !!voice && !recording;
+  $("quick-send").disabled = $("send").disabled = !!voice && !recording;
   $("voice-status").classList.toggle("recording", recording);
   if (!voice) return;
   if (!recording) {
@@ -3403,14 +3412,14 @@ document.addEventListener("keydown", (event) => {
 });
 window.addEventListener("pagehide", cancelVoice);
 
-// Sends what's in the composer with `whenBusy`. The send button and the send key use the setting; the composer's
-// keydown passes the other method for the other key.
+// Quick Send includes its phrase with the draft. It uses the same busy setting as Send and the send key.
+// The composer's keydown passes the other method for the alternate key.
 // A send from the main chat with a topic label goes to that topic, and the label clears once it went.
-async function sendComposer(whenBusy) {
+async function sendComposer(whenBusy, phrase) {
   if (voice && voice.phase !== "recording") return;
   const input = $("input");
   const key = chatKey(), images = imagesOf(key), target = sendTarget(), bot = state.bot;
-  const parts = inputParts();
+  const parts = inputParts(phrase);
   if (!voice && composedText(parts) === "" && images.length === 0) return;
   const sending = images.splice(0);
   input.replaceChildren();
@@ -3428,6 +3437,10 @@ async function sendComposer(whenBusy) {
   addToDraft(key, parts, true);
   images.unshift(...sending);
   renderAttachments();
+}
+for (const button of $("quick-send").elements) {
+  button.addEventListener("pointerdown", (event) => event.preventDefault());
+  button.addEventListener("click", () => sendComposer(settings.whenBusy, button.textContent));
 }
 $("composer").addEventListener("submit", (event) => {
   event.preventDefault();

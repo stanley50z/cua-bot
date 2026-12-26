@@ -196,6 +196,26 @@ test("portal assets revalidate across encodings and dynamic text stays private",
 	}
 });
 
+test("Quick Send appends the phrase to the draft and leaves ordinary sends alone", async () => {
+	const page = await readFile(new URL("../src/app.html", import.meta.url), "utf8");
+	const source = page.slice(page.indexOf("const blockquote ="), page.indexOf("const draftKey ="));
+	const compose: (draft: string, phrase?: string) => string = runInNewContext(`
+		${source}
+		const Node = { TEXT_NODE: 3 };
+		const input = {};
+		const $ = () => input;
+		(draft, phrase) => {
+			input.childNodes = [{ nodeType: Node.TEXT_NODE, data: draft }];
+			return composedText(inputParts(phrase));
+		}
+	`);
+	assert.equal(compose("", "Done"), "Done");
+	assert.equal(compose("Check again", "Refresh"), "Check again\nRefresh");
+	assert.equal(compose("Check again\n", "Refresh"), "Check again\nRefresh");
+	assert.equal(compose("All set ", "Done"), "All set Done");
+	assert.equal(compose("Check again"), "Check again");
+});
+
 test("the portal decodes video across split headers, fragmented frames and adjacent frames", async () => {
 	const page = await readFile(new URL("../src/app.html", import.meta.url), "utf8");
 	const source = page.slice(page.indexOf("async function* liveFrames("), page.indexOf("async function playLive("));
